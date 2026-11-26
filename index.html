@@ -1,0 +1,549 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="theme-color" content="#5c3119" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="apple-touch-icon" href="./icon.svg" />
+    <title>蛋蛋闯关记</title>
+    <style>
+      :root {
+        --parchment: #f6e4bc;
+        --ink: #472818;
+        --safe-left: env(safe-area-inset-left, 0px);
+        --safe-right: env(safe-area-inset-right, 0px);
+        --safe-top: env(safe-area-inset-top, 0px);
+        --safe-bottom: env(safe-area-inset-bottom, 0px);
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        height: 100dvh;
+        overflow: hidden;
+        overscroll-behavior: none;
+        touch-action: none;
+        background:
+          radial-gradient(circle at 50% 35%, #3c2618 0%, #21140d 65%, #140a06 100%);
+        color: var(--parchment);
+        font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", monospace;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .stage-shell {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 8px;
+        width: 100vw;
+        height: 100vh;
+        height: 100dvh;
+      }
+
+      body.mobile-mode .stage-shell {
+        padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+        gap: 0;
+      }
+
+      body.mobile-portrait .stage-shell {
+        justify-content: flex-start;
+        padding-top: calc(var(--safe-top) + 46px);
+      }
+
+      .canvas-frame {
+        position: relative;
+        padding: 6px;
+        background: linear-gradient(180deg, #b87435 0%, #8f5021 52%, #6c3816 100%);
+        border: 3px solid #3f1f0e;
+        box-shadow:
+          inset 0 2px 0 #efc77e,
+          inset 0 -2px 0 #4d2611,
+          0 14px 40px rgba(0, 0, 0, 0.72),
+          0 0 0 2px #5c3119;
+        border-radius: 4px;
+      }
+
+      body.mobile-mode .canvas-frame {
+        padding: 3px;
+        border-width: 2px;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+      }
+
+      .canvas-inner {
+        border: 2px solid #452310;
+        background: #1a1210;
+        line-height: 0;
+      }
+
+      #game-canvas {
+        display: block;
+        background: #6495c4;
+        cursor: crosshair;
+        touch-action: none;
+      }
+
+      /* Desktop keyboard legend bar (auto-hidden on narrow/mobile touchscreens!) */
+      .controls-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 5px 12px;
+        background: linear-gradient(180deg, #f6e4bc 0%, #e5c88c 100%);
+        color: var(--ink);
+        border: 2px solid #572d18;
+        box-shadow:
+          inset 0 2px 0 #fff4d6,
+          inset 0 -2px 0 #c69a57,
+          0 4px 12px rgba(0, 0, 0, 0.35);
+        border-radius: 3px;
+        font-size: 12px;
+        font-weight: 700;
+      }
+
+      body.mobile-mode .controls-bar {
+        display: none;
+      }
+
+      .key-group {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+      }
+
+      kbd {
+        display: inline-block;
+        padding: 1px 5px;
+        font-family: Consolas, monospace;
+        font-size: 11px;
+        font-weight: 700;
+        color: #fff6dc;
+        background: #6c3d22;
+        border: 1px solid #3d1f0e;
+        box-shadow: inset 0 1px 0 #9f643e, 0 1px 0 #3d1f0e;
+        border-radius: 2px;
+      }
+
+      .action-btn {
+        cursor: pointer;
+        padding: 2px 9px;
+        font-size: 11px;
+        font-weight: 700;
+        color: #fff5d8;
+        background: linear-gradient(180deg, #749f43 0%, #52772c 100%);
+        border: 2px solid #2d4616;
+        box-shadow: inset 0 1px 0 #a9d56d;
+        border-radius: 2px;
+      }
+
+      .action-btn:hover {
+        filter: brightness(1.08);
+      }
+
+      .action-btn.muted {
+        background: linear-gradient(180deg, #9a6650 0%, #734836 100%);
+        border-color: #422518;
+        box-shadow: inset 0 1px 0 #c78d73;
+      }
+
+      .action-btn.fs {
+        background: linear-gradient(180deg, #c9863a 0%, #995c1e 100%);
+        border-color: #4d290c;
+        box-shadow: inset 0 1px 0 #f2c97e;
+      }
+
+      .action-btn.mobile-btn {
+        background: linear-gradient(180deg, #4b8ec4 0%, #2f6594 100%);
+        border-color: #193957;
+        box-shadow: inset 0 1px 0 #8ccbf7;
+      }
+
+      /* ========================================================
+         MOBILE QUICK UTILITY BAR (Bottom-Center in Landscape, Top in Portrait — ZERO HUD overlap!)
+         ======================================================== */
+      #mobile-quickbar {
+        display: none;
+        position: fixed;
+        bottom: calc(var(--safe-bottom) + 8px);
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 35;
+        gap: 5px;
+        align-items: center;
+        justify-content: center;
+        padding: 4px 8px;
+        background: rgba(52, 28, 15, 0.72);
+        border: 2px solid rgba(239, 199, 126, 0.72);
+        border-radius: 20px;
+        backdrop-filter: blur(4px);
+      }
+
+      body.mobile-portrait #mobile-quickbar {
+        top: calc(var(--safe-top) + 6px);
+        bottom: auto;
+        max-width: calc(100vw - 8px);
+        gap: 3px;
+        padding: 3px 5px;
+      }
+
+      body.mobile-portrait .mob-pill {
+        font-size: 10.5px;
+        padding: 3px 6px;
+      }
+
+      body.mobile-portrait .touch-cluster-left {
+        left: 10px;
+        bottom: calc(var(--safe-bottom) + 18px);
+        transform: scale(0.84);
+        transform-origin: bottom left;
+      }
+
+      body.mobile-portrait .touch-cluster-right {
+        right: 10px;
+        bottom: calc(var(--safe-bottom) + 18px);
+        transform: scale(0.84);
+        transform-origin: bottom right;
+      }
+
+      #mobile-quickbar.active {
+        display: flex;
+      }
+
+      .mob-pill {
+        touch-action: none;
+        cursor: pointer;
+        border: 1.5px solid #3f1f0e;
+        background: linear-gradient(180deg, rgba(246, 228, 188, 0.92), rgba(223, 189, 126, 0.92));
+        color: #472515;
+        font-weight: 800;
+        font-size: 12px;
+        padding: 4px 9px;
+        border-radius: 14px;
+        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.35);
+        white-space: nowrap;
+      }
+
+      .mob-pill.pressed {
+        transform: scale(0.92);
+        filter: brightness(1.12);
+      }
+
+      /* Gentle Rotate-to-Landscape Hint Pill (Portrait only, tap to dismiss!) */
+      #rotate-hint {
+        display: none;
+        position: fixed;
+        bottom: calc(var(--safe-bottom) + 230px);
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 40;
+        padding: 5px 14px;
+        background: rgba(48, 26, 14, 0.85);
+        color: #ffe89c;
+        border: 1.5px solid #e6b863;
+        border-radius: 16px;
+        font-size: 12px;
+        font-weight: 700;
+        white-space: nowrap;
+      }
+
+      #rotate-hint.visible:not(.dismissed) {
+        display: block;
+      }
+
+      /* ========================================================
+         MOBILE MULTI-TOUCH VIRTUAL GAMEPAD (Stardew Translucent Theme)
+         ======================================================== */
+      #touch-gamepad {
+        display: none;
+        position: fixed;
+        inset: 0;
+        z-index: 30;
+        pointer-events: none;
+        touch-action: none;
+      }
+
+      #touch-gamepad.active {
+        display: block;
+      }
+
+      .touch-cluster-left {
+        position: fixed;
+        left: calc(var(--safe-left) + 18px);
+        bottom: calc(var(--safe-bottom) + 18px);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        pointer-events: auto;
+        touch-action: none;
+      }
+
+      #touch-dpad-zone {
+        display: flex;
+        gap: 12px;
+        padding: 6px;
+        border-radius: 36px;
+        background: rgba(40, 22, 12, 0.32);
+        border: 1.5px solid rgba(242, 206, 138, 0.32);
+        touch-action: none;
+      }
+
+      .dpad-bottom-row {
+        display: flex;
+        gap: 12px;
+      }
+
+      .touch-cluster-right {
+        position: fixed;
+        right: calc(var(--safe-right) + 18px);
+        bottom: calc(var(--safe-bottom) + 18px);
+        width: 214px;
+        height: 174px;
+        pointer-events: auto;
+        touch-action: none;
+      }
+
+      .tbtn {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        border-radius: 50%;
+        border: 2.5px solid rgba(64, 32, 16, 0.85);
+        color: #fffaf0;
+        font-weight: 900;
+        text-shadow: 0 1px 2px rgba(35, 16, 8, 0.9);
+        box-shadow:
+          inset 0 2px 0 rgba(255, 250, 230, 0.45),
+          0 5px 14px rgba(0, 0, 0, 0.42);
+        touch-action: none;
+        cursor: pointer;
+        opacity: 0.78;
+        transition: transform 0.06s ease, opacity 0.08s ease;
+      }
+
+      .tbtn .sub {
+        font-size: 10px;
+        opacity: 0.92;
+        margin-top: -1px;
+      }
+
+      .tbtn.pressed {
+        transform: scale(0.9);
+        opacity: 0.98;
+        filter: brightness(1.18);
+      }
+
+      .tbtn-dir {
+        width: 64px;
+        height: 64px;
+        font-size: 24px;
+        background: radial-gradient(circle at 35% 30%, #e8be76, #a86c2f);
+      }
+
+      .tbtn-down {
+        width: 66px;
+        height: 44px;
+        border-radius: 22px;
+        font-size: 13px;
+        background: radial-gradient(circle at 35% 30%, #86d96a, #3e8a2e);
+      }
+
+      .tbtn-pogo {
+        width: 66px;
+        height: 44px;
+        border-radius: 22px;
+        font-size: 13px;
+        background: radial-gradient(circle at 35% 30%, #7ce8ff, #2c7ba8);
+      }
+
+      /* Right Action Diamond Ergonomic Positions */
+      #btn-touch-attack {
+        position: absolute;
+        right: 72px;
+        bottom: 4px;
+        width: 74px;
+        height: 74px;
+        font-size: 20px;
+        background: radial-gradient(circle at 35% 30%, #ffd24d, #d46519);
+      }
+
+      #btn-touch-jump {
+        position: absolute;
+        right: 0;
+        bottom: 46px;
+        width: 68px;
+        height: 68px;
+        font-size: 19px;
+        background: radial-gradient(circle at 35% 30%, #88e66c, #3b8c2a);
+      }
+
+      #btn-touch-dash {
+        position: absolute;
+        right: 146px;
+        bottom: 62px;
+        width: 58px;
+        height: 58px;
+        font-size: 15px;
+        background: radial-gradient(circle at 35% 30%, #85f0ff, #267da8);
+      }
+
+      #btn-touch-interact {
+        position: absolute;
+        right: 76px;
+        bottom: 92px;
+        width: 58px;
+        height: 58px;
+        font-size: 14px;
+        background: radial-gradient(circle at 35% 30%, #ffa3c8, #c43f70);
+      }
+
+      #btn-touch-ult {
+        position: absolute;
+        right: 6px;
+        bottom: 122px;
+        width: 58px;
+        height: 58px;
+        font-size: 14px;
+        background: radial-gradient(circle at 35% 30%, #9b82c9, #543d82);
+        opacity: 0.62;
+      }
+
+      #btn-touch-ult.ult-ready {
+        background: radial-gradient(circle at 35% 30%, #fff27a, #e87a1c);
+        border-color: #fff6bd;
+        opacity: 0.96;
+        box-shadow:
+          0 0 18px rgba(255, 224, 92, 0.9),
+          0 0 32px rgba(126, 242, 255, 0.7);
+        animation: ultPulse 0.9s infinite alternate;
+      }
+
+      @keyframes ultPulse {
+        from {
+          transform: scale(1);
+        }
+        to {
+          transform: scale(1.1);
+        }
+      }
+
+      /* Compact sizing for small landscape phones (e.g., iPhone SE 375px height) */
+      @media (max-height: 460px) {
+        .touch-cluster-left {
+          left: calc(var(--safe-left) + 10px);
+          bottom: calc(var(--safe-bottom) + 8px);
+          gap: 6px;
+        }
+        .touch-cluster-right {
+          right: calc(var(--safe-right) + 10px);
+          bottom: calc(var(--safe-bottom) + 8px);
+          transform: scale(0.86);
+          transform-origin: bottom right;
+        }
+        .tbtn-dir {
+          width: 56px;
+          height: 56px;
+          font-size: 20px;
+        }
+        .tbtn-down,
+        .tbtn-pogo {
+          width: 58px;
+          height: 36px;
+          font-size: 11px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="stage-shell">
+      <div class="canvas-frame">
+        <div class="canvas-inner">
+          <canvas id="game-canvas" width="1280" height="720"></canvas>
+        </div>
+      </div>
+
+      <!-- Desktop Keyboard Legend & Quick Toggles -->
+      <div class="controls-bar">
+        <span class="key-group"><kbd>AD</kbd> 移动</span>
+        <span class="key-group"><kbd>Space</kbd> 跳跃</span>
+        <span class="key-group"><kbd>J</kbd>/<kbd>左键</kbd> 三连击(空中<kbd>S+J</kbd>下劈)</span>
+        <span class="key-group"><kbd>Shift</kbd>/<kbd>右键</kbd> 冲刺</span>
+        <span class="key-group"><kbd>Q</kbd> 切双武器</span>
+        <span class="key-group"><kbd>R</kbd> 合体奥义</span>
+        <span class="key-group"><kbd>S</kbd> 钻管道</span>
+        <span class="key-group"><kbd>E</kbd> 吃红菇</span>
+        <span class="key-group"><kbd>F</kbd> 抱Jett/交互</span>
+        <span class="key-group"><kbd>B</kbd> 星露农舍</span>
+        <span class="key-group"><kbd>Tab</kbd> 手账</span>
+        <button id="sound-toggle" class="action-btn" type="button">♪ 音乐: 开 (M)</button>
+        <button id="mobile-toggle" class="action-btn mobile-btn" type="button">📱 手机触控</button>
+        <button id="fullscreen-toggle" class="action-btn fs" type="button">⛶ 全屏</button>
+      </div>
+    </div>
+
+    <!-- Mobile Top Utility Quick Bar -->
+    <div id="mobile-quickbar">
+      <button id="btn-mob-swap" class="mob-pill" type="button">🔄 切武</button>
+      <button id="btn-mob-eat" class="mob-pill" type="button">🍄 红菇</button>
+      <button id="btn-mob-journal" class="mob-pill" type="button">📖 手账</button>
+      <button id="btn-mob-home" class="mob-pill" type="button">🏡 农舍</button>
+      <button id="btn-mob-pause" class="mob-pill" type="button">⏸ 暂停</button>
+      <button id="btn-mob-mute" class="mob-pill" type="button">♪</button>
+      <button id="btn-mob-fs" class="mob-pill" type="button">⛶</button>
+    </div>
+
+    <div id="rotate-hint">📱 横屏游玩视野更爽哦！（轻触隐藏）</div>
+
+    <!-- Mobile Ergonomic Multi-Touch Virtual Gamepad -->
+    <div id="touch-gamepad">
+      <div class="touch-cluster-left">
+        <div id="touch-dpad-zone">
+          <button id="btn-touch-left" class="tbtn tbtn-dir" type="button">◀</button>
+          <button id="btn-touch-right" class="tbtn tbtn-dir" type="button">▶</button>
+        </div>
+        <div class="dpad-bottom-row">
+          <button id="btn-touch-down" class="tbtn tbtn-down" type="button">▼ 管道</button>
+          <button id="btn-touch-pogo" class="tbtn tbtn-pogo" type="button">⬇ 下劈</button>
+        </div>
+      </div>
+
+      <div class="touch-cluster-right">
+        <button id="btn-touch-ult" class="tbtn" type="button">⚡<span class="sub">奥义</span></button>
+        <button id="btn-touch-interact" class="tbtn" type="button">♥<span class="sub">抱/交</span></button>
+        <button id="btn-touch-dash" class="tbtn" type="button">💨<span class="sub">冲刺</span></button>
+        <button id="btn-touch-jump" class="tbtn" type="button">⬆<span class="sub">跳跃</span></button>
+        <button id="btn-touch-attack" class="tbtn" type="button">⚔<span class="sub">连击</span></button>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

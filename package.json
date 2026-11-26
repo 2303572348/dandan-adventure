@@ -1,0 +1,19 @@
+{
+  "name": "dandan-adventure",
+  "version": "1.0.0",
+  "private": true,
+  "description": "《蛋蛋闯关记》— 星露谷像素风横版闯关冒险游戏",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "dev:mobile": "vite --host --port 5173",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0",
+    "vitest": "^3.0.5"
+  }
+}

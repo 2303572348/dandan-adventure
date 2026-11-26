@@ -1,0 +1,336 @@
+import { ClueId, DialogueLine, WeaponKind } from './types';
+
+export const ALL_CLUE_IDS: ClueId[] = [
+  'straw_hat',
+  'shell_whistle',
+  'star_lantern',
+  'crystal_notes',
+  'fire_apron',
+  'lucky_bell',
+];
+
+export const WEAPON_CATALOG: Record<
+  WeaponKind,
+  { name: string; tag: string; desc: string }
+> = {
+  sword: {
+    name: '小木剑',
+    tag: '近战连击',
+    desc: '三段连击+金光终结斩，弹反弹幕，空中S+J下劈弹跳',
+  },
+  slingshot: {
+    name: '弹跳弹弓',
+    tag: '远程弹射',
+    desc: '发射高速坚果弹，命中敌人后自动弹射打击附近怪',
+  },
+  boomerang: {
+    name: '黄金回旋镖',
+    tag: '双段穿透',
+    desc: '掷出后旋转折返，往返两段大范围切割成群怪物',
+  },
+  wand: {
+    name: '星光魔杖',
+    tag: '追踪穿透',
+    desc: '释放追踪并穿透敌人的闪耀星光魔弹',
+  },
+  hammer: {
+    name: '震地重锤',
+    tag: '重击眩晕',
+    desc: '高伤重击带地面冲击波，击晕怪物并引发高额暴击',
+  },
+  pumpkin: {
+    name: '爆裂南瓜炮',
+    tag: '范围爆破',
+    desc: '发射抛物线火焰南瓜弹，落地炸开大范围炽热火海',
+  },
+};
+
+export const CLUE_META: Record<
+  ClueId,
+  { name: string; shortLabel: string; location: string; noteText: string }
+> = {
+  straw_hat: {
+    name: '小井的草帽',
+    shortLabel: '草帽',
+    location: '第1关 · 晨曦农场',
+    noteText:
+      '“蛋蛋、Jett！我被戴金冠的大史莱姆卷去盛夏码头啦！对了院子向日葵别忘浇水，灶台蘑菇汤我调的小火应该没糊吧……”',
+  },
+  shell_whistle: {
+    name: '小井的贝壳口哨',
+    shortLabel: '贝壳哨',
+    location: '第2关 · 盛夏海滩码头',
+    noteText:
+      '“码头海风超舒服，就是大螃蟹老夹我裤脚！刚才海鸥还想抢我烤鱼，我顺手数了三十只螃蟹才想起来留字条：它们往蘑菇林走了！”',
+  },
+  star_lantern: {
+    name: '小井的星露提灯',
+    shortLabel: '提灯',
+    location: '第3关 · 萤火蘑菇林',
+    noteText:
+      '“蘑菇林的萤火虫好亮啊，我边被扛着走边数了四十二只！前面好像是晶石矿洞，记得踩大弹跳菇和上升气流找宝箱哦！”',
+  },
+  crystal_notes: {
+    name: '小井的水晶笔记',
+    shortLabel: '水晶笔记',
+    location: '第4关 · 星露晶石矿洞',
+    noteText:
+      '“矿洞里的红蓝水晶闪瞎眼啦！里面有个超大岩石傀儡守着一把超帅的重锤，打败它肯定能掉好东西！我被带去熔岩火山了，好热啊！”',
+  },
+  fire_apron: {
+    name: '小井的防火围裙',
+    shortLabel: '防火围裙',
+    location: '第5关 · 熔岩火山口',
+    noteText:
+      '“火山这里热得直接就能炖奶油蘑菇汤了！小心会伸缩的尖刺管道，对了它们最终老巢就在下一关黄昏古遗迹的封印石殿里！”',
+  },
+  lucky_bell: {
+    name: '小井的幸运铃铛',
+    shortLabel: '铃铛',
+    location: '第6关 · 黄昏古遗迹',
+    noteText:
+      '“这是我最后一件信物！集齐 6 件去石碑按 [F] 就能开门！史莱姆王有三个进化形态，等救我出来我给你们详细复盘三小时！”',
+  },
+};
+
+export const LEVEL_INTRO_DIALOGUE: Record<number, DialogueLine[]> = {
+  0: [
+    {
+      speaker: 'dandan',
+      name: '小蛋蛋',
+      text: '不好了 Jett！早上小井居然没来唠叨着端蘑菇汤，农场门口只剩史莱姆黏液！',
+    },
+    {
+      speaker: 'jett',
+      name: '小狸花 Jett',
+      text: '喵呜！我闻到小井的气味往东边去了！走，跟着本喵一路找齐小井的 6 件线索信物把他救回来！',
+    },
+  ],
+  1: [
+    {
+      speaker: 'dandan',
+      name: '小蛋蛋',
+      text: '哇，好蓝的大海和灯塔！这就是小井字条里说的盛夏海滩码头！',
+    },
+    {
+      speaker: 'jett',
+      name: '小狸花 Jett',
+      text: '喵！小心沙滩上的大钳蟹，记得踩踩踏机关放吊桥、找海盗宝箱里的新武器哦！',
+    },
+  ],
+  2: [
+    {
+      speaker: 'dandan',
+      name: '小蛋蛋',
+      text: '萤火蘑菇林真美呀，满天都是发光的萤火虫！',
+    },
+    {
+      speaker: 'jett',
+      name: '小狸花 Jett',
+      text: '喵呜！借助上升气流和管道可以飞上高空树冠拿星光魔杖！',
+    },
+  ],
+  3: [
+    {
+      speaker: 'dandan',
+      name: '小蛋蛋',
+      text: '闪闪发光的星露晶石矿洞！前面好像传来轰隆隆的脚步声……',
+    },
+    {
+      speaker: 'jett',
+      name: '小狸花 Jett',
+      text: '喵！里面有一只岩石傀儡小 Boss 守着强力重锤，打败它拿新武器再去救小井！',
+    },
+  ],
+  4: [
+    {
+      speaker: 'dandan',
+      name: '小蛋蛋',
+      text: '好烫好炽热的熔岩火山口！底下全是咕嘟咕嘟冒泡的岩浆！',
+    },
+    {
+      speaker: 'jett',
+      name: '小狸花 Jett',
+      text: '喵呜！利用热气流和移动黑曜石台飞跃岩浆，空中 S+J 下劈还能踩尖刺管弹跳！',
+    },
+  ],
+  5: [
+    {
+      speaker: 'dandan',
+      name: '小蛋蛋',
+      text: '黄昏古遗迹就在眼前了！小井一定被关在石殿最深处！',
+    },
+    {
+      speaker: 'jett',
+      name: '小狸花 Jett',
+      text: '喵！集齐全部 6 件小井线索信物，到 Boss 殿堂前的古老石碑按 [F] 解除封印吧！',
+    },
+  ],
+};
+
+export const CLUE_DIALOGUE: Record<ClueId, DialogueLine[]> = {
+  straw_hat: [
+    {
+      speaker: 'dandan',
+      name: '小蛋蛋',
+      text: '找到了【小井的草帽】！帽檐里塞着一张密密麻麻的字条——',
+    },
+    {
+      speaker: 'xiaojing',
+      name: '小井的字条',
+      text: '“蛋蛋！我被卷去盛夏海滩码头啦！对了向日葵记得浇水、灶台蘑菇汤看下火、Jett早上还没吃小鱼干……”',
+    },
+    {
+      speaker: 'jett',
+      name: '小狸花 Jett',
+      text: '喵呜！线索 +1！走，咱们去盛夏海滩码头追击！',
+    },
+  ],
+  shell_whistle: [
+    {
+      speaker: 'dandan',
+      name: '小蛋蛋',
+      text: '吹一吹【小井的贝壳口哨】！里面卷着一张被海风吹皱的纸条！',
+    },
+    {
+      speaker: 'xiaojing',
+      name: '小井的字条',
+      text: '“码头螃蟹超凶但好好笑，我数了三十只！大史莱姆把我扛进萤火蘑菇林了，记得带好双武器切换着打！”',
+    },
+  ],
+  star_lantern: [
+    {
+      speaker: 'dandan',
+      name: '小蛋蛋',
+      text: '拿到了【小井的星露提灯】！微光照亮了里面的留言！',
+    },
+    {
+      speaker: 'xiaojing',
+      name: '小井的字条',
+      text: '“萤火虫我都数了四十二只！它们往晶石矿洞深处走了，矿洞里藏着岩石傀儡和超厉害的武器，小心点呀！”',
+    },
+  ],
+  crystal_notes: [
+    {
+      speaker: 'dandan',
+      name: '小蛋蛋',
+      text: '捡到【小井的水晶笔记】！封面贴满闪亮矿石贴纸！',
+    },
+    {
+      speaker: 'xiaojing',
+      name: '小井的字条',
+      text: '“记录：左边红水晶最亮！不好它们突然把我带去熔岩火山口了，那里的尖刺管一伸一缩超刺激的！”',
+    },
+  ],
+  fire_apron: [
+    {
+      speaker: 'dandan',
+      name: '小蛋蛋',
+      text: '是【小井的防火围裙】！居然还带着淡淡的蘑菇汤香味！',
+    },
+    {
+      speaker: 'xiaojing',
+      name: '小井的字条',
+      text: '“火山热得都能直接煮汤啦！最后一站就是黄昏古遗迹的封印石殿，集齐 6 件信物去石碑按 [F] 就能救我出来！”',
+    },
+  ],
+  lucky_bell: [
+    {
+      speaker: 'dandan',
+      name: '小蛋蛋',
+      text: '叮铃铃——这是最后一件信物【小井的幸运铃铛】！',
+    },
+    {
+      speaker: 'jett',
+      name: '小狸花 Jett',
+      text: '喵呜！集齐 6/6 线索就可以去前方古老封印石碑按 [F] 提交，迎战三形态最终 Boss！',
+    },
+  ],
+};
+
+export function getSealMissingDialogue(currentCount: number): DialogueLine[] {
+  return [
+    {
+      speaker: 'pedestal',
+      name: '古老封印石碑',
+      text: `石碑微弱闪烁：“欲解开王座封印，必须集齐全部 6 件小井的线索信物（当前 ${currentCount}/6）。”`,
+    },
+    {
+      speaker: 'jett',
+      name: '小狸花 Jett',
+      text: '喵！按 [Tab] 查看线索手账里还差哪一关的信物，按 [P] 随时自由选关去把剩下的信物找齐再回来吧！（线索进度都会自动保留哦！）',
+    },
+  ];
+}
+
+export const SEAL_UNLOCK_DIALOGUE: DialogueLine[] = [
+  {
+    speaker: 'pedestal',
+    name: '古老封印石碑',
+    text: '草帽、贝壳哨、提灯、水晶笔记、防火围裙与幸运铃铛齐齐悬浮，六道耀眼星光汇入石碑——王座大门轰然洞开！',
+  },
+  {
+    speaker: 'xiaojing',
+    name: '小井',
+    text: '蛋蛋！Jett！你们终于集齐 6 件信物来啦！快小心，史莱姆王吸收了六地魔力有三重进化形态，第一形态爱砸地、第二形态长紫晶尖刺、第三形态还会飞——',
+  },
+  {
+    speaker: 'boss',
+    name: '巨型史莱姆王 · 一形态',
+    text: '咕噜噜！太吵了！既然闯过了农场、码头、蘑菇林、矿洞与火山，就接下本王第一形态的怒火吧！',
+  },
+];
+
+export const BOSS_PHASE2_DIALOGUE: DialogueLine[] = [
+  {
+    speaker: 'boss',
+    name: '紫晶荆棘史莱姆王 · 二形态',
+    text: '外壳碎裂之时，便是【第二形态 · 紫晶荆棘】觉醒之刻！尝尝紫晶孢子雨！',
+  },
+  {
+    speaker: 'jett',
+    name: '小狸花 Jett',
+    text: '喵呜！切远程武器拉扯，或者用 Shift 冲刺 + 三段连击教它做史莱姆！',
+  },
+];
+
+export const BOSS_PHASE3_DIALOGUE: DialogueLine[] = [
+  {
+    speaker: 'boss',
+    name: '浮空星冠暗影领主 · 终极形态',
+    text: '不可原谅！！见证【第三形态 · 浮空星冠暗影领主】的终极星尘裁决！',
+  },
+  {
+    speaker: 'dandan',
+    name: '小蛋蛋',
+    text: '最后形态了！快吃场地刷新的蓝菇移速和金菇攻速，Jett 我们全力一击救小井！',
+  },
+];
+
+export const VICTORY_REUNION_DIALOGUE: DialogueLine[] = [
+  {
+    speaker: 'xiaojing',
+    name: '小井',
+    text: '哎呀太好了泡泡碎啦！蛋蛋我跟你说刚才那个史莱姆王咕噜咕噜吵死了，我早上炖的蘑菇汤不知道糊没糊，而且 Jett 你毛怎么炸得像蒲公英，还有我沿路留的六张字条你们都有认真看吧……',
+  },
+  {
+    speaker: 'dandan',
+    name: '小蛋蛋',
+    text: '你不要一直说，一直说。',
+  },
+  {
+    speaker: 'xiaojing',
+    name: '小井',
+    text: '诶我还没说完呢！刚才在泡泡里我还数了它王冠上有五颗宝石，左边三颗右边两颗，还有码头大螃蟹其实长得很可爱，回去咱们顺便把向日葵浇浇水再熬三大锅奶油蘑菇汤，我跟你讲火候一定要——',
+  },
+  {
+    speaker: 'dandan',
+    name: '小蛋蛋',
+    text: '下次不来救你了。',
+  },
+  {
+    speaker: 'jett',
+    name: '小狸花 Jett',
+    text: '喵哈哈哈～（一边蹭小井一边贴贴蛋蛋）不管啦，能平安团聚回家喝蘑菇汤就是最棒的冒险！',
+  },
+];
