@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" shape-rendering="crispEdges">
+  <rect width="64" height="64" rx="12" fill="#5c3119"/>
+  <rect x="4" y="4" width="56" height="56" rx="8" fill="#8fd0f2"/>
+  <rect x="4" y="44" width="56" height="16" fill="#6ec44d"/>
+  <rect x="4" y="50" width="56" height="10" fill="#8f5834"/>
+  <!-- Cute Pixel Egg Dandan -->
+  <rect x="20" y="14" width="24" height="30" fill="#472515"/>
+  <rect x="22" y="12" width="20" height="34" fill="#472515"/>
+  <rect x="22" y="16" width="20" height="26" fill="#fff7df"/>
+  <rect x="24" y="14" width="16" height="30" fill="#fff7df"/>
+  <!-- Eyes & rosy cheeks -->
+  <rect x="27" y="23" width="3" height="4" fill="#3b1e10"/>
+  <rect x="35" y="23" width="3" height="4" fill="#3b1e10"/>
+  <rect x="24" y="27" width="3" height="2" fill="#ff94b2"/>
+  <rect x="38" y="27" width="3" height="2" fill="#ff94b2"/>
+  <!-- Red scarf -->
+  <rect x="22" y="32" width="20" height="4" fill="#e84848"/>
+  <rect x="38" y="34" width="6" height="4" fill="#e84848"/>
+  <!-- Little wooden sword -->
+  <rect x="44" y="22" width="4" height="12" fill="#ffd852"/>
+  <rect x="42" y="32" width="8" height="3" fill="#8f5021"/>
+</svg>
