@@ -75,7 +75,8 @@ export function moveAndCollide(
   applyGravity = true,
   minX = 0,
   maxX = Number.POSITIVE_INFINITY,
-  movingPlatforms: MovingPlatform[] = []
+  movingPlatforms: MovingPlatform[] = [],
+  ignoreOneWayTiles = false
 ): MoveResult {
   const result: MoveResult = {
     hitWallLeft: false,
@@ -178,7 +179,7 @@ export function moveAndCollide(
           if (!wasOnGround) result.landed = true;
           break;
         }
-        if (isOneWayTile(tile) && prevBottom <= tileTop + 4) {
+        if (!ignoreOneWayTiles && isOneWayTile(tile) && prevBottom <= tileTop + 4) {
           body.y = tileTop - body.h;
           body.vy = 0;
           body.onGround = true;

@@ -71,8 +71,7 @@
       }
 
       body.mobile-portrait .stage-shell {
-        justify-content: flex-start;
-        padding-top: calc(var(--safe-top) + 46px);
+        padding-bottom: calc(var(--safe-bottom) + 174px);
       }
 
       .canvas-frame {
@@ -205,9 +204,10 @@
       }
 
       body.mobile-portrait #mobile-quickbar {
-        top: calc(var(--safe-top) + 6px);
-        bottom: auto;
+        position: static;
+        transform: none;
         max-width: calc(100vw - 8px);
+        margin-bottom: 9px;
         gap: 3px;
         padding: 3px 5px;
       }
@@ -274,6 +274,12 @@
 
       #rotate-hint.visible:not(.dismissed) {
         display: block;
+      }
+
+      body.mobile-portrait #rotate-hint {
+        position: static;
+        transform: none;
+        margin-top: 11px;
       }
 
       /* ========================================================
@@ -484,11 +490,21 @@
   </head>
   <body>
     <div class="stage-shell">
+      <div id="mobile-quickbar">
+        <button id="btn-mob-swap" class="mob-pill" type="button">🔄 切武</button>
+        <button id="btn-mob-eat" class="mob-pill" type="button">🍄 红菇</button>
+        <button id="btn-mob-journal" class="mob-pill" type="button">📖 手账</button>
+        <button id="btn-mob-home" class="mob-pill" type="button">🏡 农舍</button>
+        <button id="btn-mob-pause" class="mob-pill" type="button">⏸ 暂停</button>
+        <button id="btn-mob-mute" class="mob-pill" type="button">♪</button>
+        <button id="btn-mob-fs" class="mob-pill" type="button">⛶</button>
+      </div>
       <div class="canvas-frame">
         <div class="canvas-inner">
           <canvas id="game-canvas" width="1280" height="720"></canvas>
         </div>
       </div>
+      <div id="rotate-hint">横屏视野更大 · 点此收起</div>
 
       <!-- Desktop Keyboard Legend & Quick Toggles -->
       <div class="controls-bar">
@@ -508,19 +524,6 @@
         <button id="fullscreen-toggle" class="action-btn fs" type="button">⛶ 全屏</button>
       </div>
     </div>
-
-    <!-- Mobile Top Utility Quick Bar -->
-    <div id="mobile-quickbar">
-      <button id="btn-mob-swap" class="mob-pill" type="button">🔄 切武</button>
-      <button id="btn-mob-eat" class="mob-pill" type="button">🍄 红菇</button>
-      <button id="btn-mob-journal" class="mob-pill" type="button">📖 手账</button>
-      <button id="btn-mob-home" class="mob-pill" type="button">🏡 农舍</button>
-      <button id="btn-mob-pause" class="mob-pill" type="button">⏸ 暂停</button>
-      <button id="btn-mob-mute" class="mob-pill" type="button">♪</button>
-      <button id="btn-mob-fs" class="mob-pill" type="button">⛶</button>
-    </div>
-
-    <div id="rotate-hint">📱 横屏游玩视野更爽哦！（轻触隐藏）</div>
 
     <!-- Mobile Ergonomic Multi-Touch Virtual Gamepad -->
     <div id="touch-gamepad">

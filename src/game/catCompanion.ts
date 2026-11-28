@@ -1,5 +1,5 @@
 import { hasBlessing } from './blessings';
-import { addBondEnergy, damageEnemy, getActiveWeapon, triggerPumpkinExplosion } from './combat';
+import { addBondEnergy, damageEnemy, getActiveWeapon, isBossKind, triggerPumpkinExplosion } from './combat';
 import { hasGroundAhead, moveAndCollide } from './physics';
 import { evaluateAchievements, getJettAffinityLevel } from './saveSystem';
 import {
@@ -125,16 +125,6 @@ export function triggerHugJett(
   return true;
 }
 
-function isStageBossEnemy(kind: EnemyState['kind']): boolean {
-  return (
-    kind === 'boss_slime' ||
-    kind === 'boss_scarecrow' ||
-    kind === 'boss_crab' ||
-    kind === 'boss_mushroom' ||
-    kind === 'boss_lava_lizard'
-  );
-}
-
 function findLockTarget(state: GameState): EnemyState | null {
   const { player, cat } = state;
   let best: EnemyState | null = null;
@@ -142,7 +132,7 @@ function findLockTarget(state: GameState): EnemyState | null {
 
   for (const enemy of state.enemies) {
     if (!enemy.alive) continue;
-    if (isStageBossEnemy(enemy.kind) && !state.bossTriggered) continue;
+    if (isBossKind(enemy.kind) && !state.bossTriggered) continue;
     if (
       state.level.sealPedestalTileX &&
       !state.sealUnlocked &&
@@ -227,7 +217,7 @@ function applyWeaponJettSynergy(
     }
   } else if (weapon === 'hammer') {
     // Jett claw triggers armor-break stun!
-    if (!isStageBossEnemy(target.kind)) {
+    if (!isBossKind(target.kind)) {
       target.stunTimer = Math.max(target.stunTimer, 1.4);
     }
   } else if (weapon === 'pumpkin') {

@@ -54,10 +54,7 @@ export class TouchControlsController {
       this.setEnabled(true);
       return;
     }
-    const isCoarse =
-      window.matchMedia?.('(pointer: coarse)').matches ||
-      'ontouchstart' in window ||
-      navigator.maxTouchPoints > 0;
+    const isCoarse = window.matchMedia('(pointer: coarse)').matches;
     const isNarrow = window.innerWidth <= 960;
     this.setEnabled(Boolean(isCoarse || isNarrow));
   }
@@ -228,7 +225,8 @@ export class TouchControlsController {
       this.enabled &&
       (state.mode === 'playing' || state.mode === 'paused') &&
       state.homesteadModal === null &&
-      state.blessingChoices.length === 0;
+      state.blessingChoices.length === 0 &&
+      state.dialogueQueue.length === 0;
 
     this.overlay?.classList.toggle('active', showGamepad);
     this.utilityBar?.classList.toggle('active', showQuickbar);

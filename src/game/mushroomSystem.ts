@@ -151,7 +151,7 @@ export function updateMushrooms(
         item.collected = true;
         player.score += 30;
         consumeRedMushroomNow(state, audio);
-      } else if (player.pouch.length < MAX_MUSHROOM_POUCH) {
+      } else if (item.encounterBossId === undefined && player.pouch.length < MAX_MUSHROOM_POUCH) {
         item.collected = true;
         player.pouch.push('red');
         player.score += 20;

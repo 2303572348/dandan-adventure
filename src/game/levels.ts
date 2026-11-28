@@ -1,4 +1,5 @@
 import {
+  ClueId,
   LevelDefinition,
   LevelProp,
   TILE_SIZE,
@@ -151,13 +152,14 @@ function buildLevel1Farm(): LevelDefinition {
     checkpoints: [
       { x: 80, y: 15 },
       { x: 162, y: 15 },
+      { x: 204, y: 15 },
     ],
     goalTileX: 220,
     hasBoss: false,
-    bossArenaStartTileX: 196,
+    bossArenaStartTileX: 206,
     stageBossKind: 'boss_scarecrow',
     bossTitle: '晨曦守护者 · 暴走南瓜稻草人',
-    bossSubtitle: '旋风镰刀冲锋与弹跳南瓜雨！',
+    bossSubtitle: '跳过镰刀，躲开南瓜落点。它停下来时再反击！',
     pipes,
     spikePipes: [
       { tileX: 60, topTileY: 14, heightTiles: 2, cycleOffset: 0 },
@@ -210,7 +212,6 @@ function buildLevel1Farm(): LevelDefinition {
       { kind: 'golden', tileX: 100, tileY: 12 },
       { kind: 'red', tileX: 143, tileY: 11 },
       { kind: 'glow', tileX: 167, tileY: 12 },
-      { kind: 'golden', tileX: 205, tileY: 15 },
     ],
     clues: [{ clueId: 'straw_hat', name: '小井的草帽', tileX: 220, tileY: 15 }],
     enemies: [
@@ -223,7 +224,7 @@ function buildLevel1Farm(): LevelDefinition {
       { kind: 'slime_blue', tileX: 144, tileY: 11, patrolRadius: 2 },
       { kind: 'crow', tileX: 159, tileY: 9, patrolRadius: 5 },
       { kind: 'beetle', tileX: 179, tileY: 14, patrolRadius: 4, isElite: true, dropMushroom: 'red' },
-      { kind: 'slime_blue', tileX: 204, tileY: 15, patrolRadius: 4, dropMushroom: 'golden' },
+      { kind: 'slime_blue', tileX: 195, tileY: 15, patrolRadius: 2, dropMushroom: 'golden' },
       // Stage 1 Boss guarding Xiao Jing's Straw Hat!
       { kind: 'boss_scarecrow', tileX: 215, tileY: 15, dropMushroom: 'red' },
     ],
@@ -233,25 +234,25 @@ function buildLevel1Farm(): LevelDefinition {
         id: 'move_dash',
         minTileX: 5,
         maxTileX: 12,
-        text: '喵！AD移动、Space跳跃，按 Shift 可以疾风冲刺哦～',
+        text: '试试移动、跳跃和冲刺。前面的邮箱里有信哦！',
       },
       {
         id: 'combo_pogo',
         minTileX: 15,
         maxTileX: 23,
-        text: '连按 J 打出三段连击！跳起来按 S+J 还能下劈弹跳！',
+        text: '连续攻击三次是连击，在空中下劈还可以弹起来！',
       },
       {
         id: 'mario_pipe',
         minTileX: 30,
         maxTileX: 37,
-        text: '喵？这根绿管道亮亮的，站上去按 [S] 钻进去有好武器！',
+        text: '站上亮亮的绿管道试试，里面藏着一把武器。',
       },
       {
         id: 'spike_pogo',
         minTileX: 55,
         maxTileX: 64,
-        text: '小心发光尖刺管！跳起来按 S+J 下劈踩尖刺就能弹过去！',
+        text: '尖刺冒出来前会发光。在空中下劈可以借力跳过去！',
       },
       {
         id: 'campfire_rest',
@@ -278,9 +279,16 @@ function buildLevel1Farm(): LevelDefinition {
       propAt('sunflower', 136, 14),
       propAt('lantern', 160, BASE_GROUND_ROW),
       propAt('tree_oak', 176, 15),
+      propAt('lantern', 206, BASE_GROUND_ROW),
+      propAt('fence', 207, BASE_GROUND_ROW),
+      propAt('fence', 208.4, BASE_GROUND_ROW),
+      propAt('sunflower', 209.5, BASE_GROUND_ROW),
       propAt('flower_blue', 210, BASE_GROUND_ROW, 'front'),
       propAt('signpost', 218, BASE_GROUND_ROW),
-      propAt('campfire', 223, BASE_GROUND_ROW),
+      propAt('sunflower', 221.5, BASE_GROUND_ROW),
+      propAt('fence', 223, BASE_GROUND_ROW),
+      propAt('fence', 224.4, BASE_GROUND_ROW),
+      propAt('lantern', 226, BASE_GROUND_ROW),
     ],
   };
 }
@@ -328,13 +336,14 @@ function buildLevel2Dock(): LevelDefinition {
     checkpoints: [
       { x: 84, y: 15 },
       { x: 168, y: 15 },
+      { x: 205, y: 15 },
     ],
     goalTileX: 226,
     hasBoss: false,
-    bossArenaStartTileX: 205,
+    bossArenaStartTileX: 207,
     stageBossKind: 'boss_crab',
     bossTitle: '盛夏霸主 · 海盗巨钳蟹船长',
-    bossSubtitle: '重砸甲板掀浪与大钳蟹冲锋！',
+    bossSubtitle: '跳到背后，或把浪打回去掀开钳盾！',
     pipes,
     spikePipes: [
       { tileX: 50, topTileY: 14, heightTiles: 2, cycleOffset: 0.2 },
@@ -381,7 +390,6 @@ function buildLevel2Dock(): LevelDefinition {
       { kind: 'red', tileX: 120, tileY: 11 },
       { kind: 'glow', tileX: 137, tileY: 12 },
       { kind: 'red', tileX: 176, tileY: 11 },
-      { kind: 'golden', tileX: 212, tileY: 15 },
     ],
     clues: [{ clueId: 'shell_whistle', name: '小井的贝壳口哨', tileX: 226, tileY: 15 }],
     enemies: [
@@ -394,14 +402,34 @@ function buildLevel2Dock(): LevelDefinition {
       { kind: 'crab', tileX: 145, tileY: 15, patrolRadius: 4 },
       { kind: 'crow', tileX: 156, tileY: 9, patrolRadius: 6 },
       { kind: 'slime_blue', tileX: 177, tileY: 15, patrolRadius: 4, dropMushroom: 'glow' },
-      { kind: 'crab', tileX: 210, tileY: 15, patrolRadius: 4, isElite: true },
-      // Stage 2 Boss: Pirate King Crab!
+      { kind: 'crab', tileX: 190, tileY: 15, patrolRadius: 2, isElite: true, dropMushroom: 'red' },
       { kind: 'boss_crab', tileX: 221, tileY: 15, dropMushroom: 'red' },
+    ],
+    tutorials: [
+      {
+        id: 'dock_raft',
+        minTileX: 49,
+        maxTileX: 55,
+        text: '等木筏漂近再跳上去，站稳了它会带你往前。',
+      },
+      {
+        id: 'dock_drawbridge',
+        minTileX: 88,
+        maxTileX: 96,
+        text: '上面的机关能放下吊桥。桥对面还有个海盗宝箱！',
+      },
+      {
+        id: 'dock_captain',
+        minTileX: 199,
+        maxTileX: 206,
+        text: '船长用钳子挡正面。跳到它背后，或者挥剑把浪打回去！',
+      },
     ],
     props: [
       propAt('palm_tree', 2, BASE_GROUND_ROW),
       propAt('seashell', 9, BASE_GROUND_ROW, 'front'),
       propAt('lantern', 12, BASE_GROUND_ROW),
+      propAt('pier_railing', 18, BASE_GROUND_ROW),
       propAt('palm_tree', 33, BASE_GROUND_ROW),
       propAt('lighthouse', 68, BASE_GROUND_ROW),
       propAt('palm_tree', 88, BASE_GROUND_ROW),
@@ -410,9 +438,11 @@ function buildLevel2Dock(): LevelDefinition {
       propAt('palm_tree', 146, BASE_GROUND_ROW),
       propAt('lantern', 166, BASE_GROUND_ROW),
       propAt('palm_tree', 180, BASE_GROUND_ROW),
-      propAt('lighthouse', 208, BASE_GROUND_ROW),
-      propAt('signpost', 224, BASE_GROUND_ROW),
-      propAt('campfire', 229, BASE_GROUND_ROW),
+      propAt('lighthouse', 206, BASE_GROUND_ROW),
+      propAt('pier_railing', 210, BASE_GROUND_ROW),
+      propAt('pier_railing', 214, BASE_GROUND_ROW),
+      propAt('seashell', 220, BASE_GROUND_ROW, 'front'),
+      propAt('pier_railing', 229, BASE_GROUND_ROW),
     ],
   };
 }
@@ -437,13 +467,20 @@ function buildLevel3Forest(): LevelDefinition {
   // Giant bioluminescent mushroom platforms + Canopy Shrine for Starlight Wand!
   addPlatform(tiles, 16, 22, 13, TileType.OneWayMushroom);
   addPlatform(tiles, 24, 29, 14, TileType.OneWayMushroom);
+  addPlatform(tiles, 46, 50, 14, TileType.OneWayMushroom);
   addPlatform(tiles, 48, 56, 12, TileType.OneWayMushroom);
   addPlatform(tiles, 52, 60, 9, TileType.OneWayMushroom);
   addPlatform(tiles, 104, 114, 11, TileType.OneWayMushroom);
+  addPlatform(tiles, 106, 111, 9, TileType.OneWayMushroom);
   addPlatform(tiles, 108, 120, 7, TileType.OneWayMushroom); // Starlight Wand Canopy Shrine!
   addPlatform(tiles, 138, 146, 12, TileType.OneWayMushroom);
   addPlatform(tiles, 166, 174, 13, TileType.OneWayMushroom);
   addPlatform(tiles, 196, 206, 12, TileType.OneWayMushroom);
+  addPlatform(tiles, 209, 211, 14, TileType.OneWayMushroom);
+  addPlatform(tiles, 212, 216, 13, TileType.OneWayMushroom);
+  addPlatform(tiles, 218, 220, 13, TileType.OneWayMushroom);
+  addPlatform(tiles, 225, 228, 12, TileType.OneWayMushroom);
+  addPlatform(tiles, 230, 231, 12, TileType.OneWayMushroom);
 
   // Secret Canopy Vault via Green Pipe at tile 174
   fillRect(tiles, 166, 3, 186, 3, TileType.Ground);
@@ -463,13 +500,14 @@ function buildLevel3Forest(): LevelDefinition {
     checkpoints: [
       { x: 84, y: 15 },
       { x: 164, y: 15 },
+      { x: 203, y: 15 },
     ],
     goalTileX: 230,
     hasBoss: false,
-    bossArenaStartTileX: 204,
+    bossArenaStartTileX: 205,
     stageBossKind: 'boss_mushroom',
     bossTitle: '林海仙后 · 幻光菌伞女王',
-    bossSubtitle: '瞬移换位与荧光孢子星阵！',
+    bossSubtitle: '看孢子扫哪一层，换到安全的高度再追击！',
     pipes,
     spikePipes: [
       { tileX: 46, topTileY: 14, heightTiles: 2, cycleOffset: 0.4 },
@@ -477,7 +515,7 @@ function buildLevel3Forest(): LevelDefinition {
       { tileX: 196, topTileY: 14, heightTiles: 2, cycleOffset: 0.1 },
     ],
     updrafts: [
-      { tileX: 102, topTileY: 6, widthTiles: 4, heightTiles: 10, style: 'wind' }, // Lifts right to Starlight Wand!
+      { tileX: 102, topTileY: 6, widthTiles: 5, heightTiles: 10, style: 'wind' },
       { tileX: 185, topTileY: 8, widthTiles: 4, heightTiles: 8, style: 'wind' },
     ],
     movingPlatforms: [
@@ -527,9 +565,29 @@ function buildLevel3Forest(): LevelDefinition {
       { kind: 'slime_blue', tileX: 141, tileY: 15, patrolRadius: 4 },
       { kind: 'shroomling', tileX: 155, tileY: 14, patrolRadius: 3, isElite: true },
       { kind: 'crow', tileX: 190, tileY: 8, patrolRadius: 6 },
-      { kind: 'shroomling', tileX: 212, tileY: 15, patrolRadius: 4, dropMushroom: 'golden' },
+      { kind: 'shroomling', tileX: 199, tileY: 15, patrolRadius: 2 },
       // Stage 3 Boss: Glowing Mushroom Queen!
       { kind: 'boss_mushroom', tileX: 224, tileY: 10, dropMushroom: 'red' },
+    ],
+    tutorials: [
+      {
+        id: 'forest_bridge',
+        minTileX: 42,
+        maxTileX: 51,
+        text: '踩上低菌伞，再往上跳。树上那个开关能让桥长出来！',
+      },
+      {
+        id: 'forest_wand',
+        minTileX: 96,
+        maxTileX: 105,
+        text: '萤火在往上飞。跟着气流和发光的菌伞，树顶有把星光魔杖。',
+      },
+      {
+        id: 'forest_queen',
+        minTileX: 199,
+        maxTileX: 204,
+        text: '女王的孢子一次只扫一层。看清是地面还是高处，再换一层躲。',
+      },
     ],
     props: [
       propAt('lantern', 3, BASE_GROUND_ROW),
@@ -537,15 +595,24 @@ function buildLevel3Forest(): LevelDefinition {
       propAt('giant_mushroom_bg', 13, BASE_GROUND_ROW),
       propAt('tree_pine', 31, BASE_GROUND_ROW),
       propAt('giant_mushroom_bg', 41, 15),
+      propAt('firefly_lantern', 47, 14),
+      propAt('firefly_lantern', 53, 9),
       propAt('lantern', 82, BASE_GROUND_ROW),
       propAt('giant_mushroom_bg', 94, 14),
+      propAt('firefly_lantern', 103, BASE_GROUND_ROW),
+      propAt('firefly_lantern', 105, 11),
+      propAt('firefly_lantern', 108, 9),
+      propAt('firefly_lantern', 115.5, 7),
       propAt('tree_pine', 120, BASE_GROUND_ROW),
       propAt('giant_mushroom_bg', 152, 15),
       propAt('lantern', 162, BASE_GROUND_ROW),
       propAt('tree_pine', 208, BASE_GROUND_ROW),
       propAt('giant_mushroom_bg', 222, BASE_GROUND_ROW),
-      propAt('signpost', 228, BASE_GROUND_ROW),
-      propAt('campfire', 233, BASE_GROUND_ROW),
+      propAt('firefly_lantern', 211, BASE_GROUND_ROW),
+      propAt('firefly_lantern', 214, 13),
+      propAt('firefly_lantern', 219, 13),
+      propAt('firefly_lantern', 225, 12),
+      propAt('firefly_lantern', 231, 12),
     ],
   };
 }
@@ -570,7 +637,7 @@ function buildLevel4Mine(): LevelDefinition {
   addPlatform(tiles, 88, 96, 13, TileType.OneWayWood);
   addPlatform(tiles, 116, 124, 11, TileType.OneWayWood);
   addPlatform(tiles, 146, 154, 12, TileType.OneWayWood);
-  // Rock Golem Mini-Boss Arena (tiles 178..224)
+  // Raised ledges let players jump over the guardian's ground-level boulder.
   addPlatform(tiles, 184, 192, 12, TileType.OneWayWood);
   addPlatform(tiles, 206, 214, 12, TileType.OneWayWood);
 
@@ -592,13 +659,14 @@ function buildLevel4Mine(): LevelDefinition {
     checkpoints: [
       { x: 80, y: 15 },
       { x: 168, y: 15 },
+      { x: 188, y: 15 },
     ],
     goalTileX: 234,
     hasBoss: false,
-    bossArenaStartTileX: 180,
+    bossArenaStartTileX: 190,
     stageBossKind: 'rock_golem',
     bossTitle: '矿洞领主 · 晶石岩石傀儡·觉醒',
-    bossSubtitle: '震地钟乳石雨与水晶巨岩重击！',
+    bossSubtitle: '把它引到发光的裂晶旁，等标记亮起再躲开！',
     pipes,
     spikePipes: [
       { tileX: 52, topTileY: 14, heightTiles: 2, cycleOffset: 0 },
@@ -641,7 +709,6 @@ function buildLevel4Mine(): LevelDefinition {
       { kind: 'golden', tileX: 121, tileY: 10 },
       { kind: 'red', tileX: 172, tileY: 15 },
       { kind: 'glow', tileX: 187, tileY: 11 },
-      { kind: 'golden', tileX: 210, tileY: 11 },
     ],
     clues: [{ clueId: 'crystal_notes', name: '小井的水晶笔记', tileX: 234, tileY: 15 }],
     enemies: [
@@ -650,8 +717,21 @@ function buildLevel4Mine(): LevelDefinition {
       { kind: 'crow', tileX: 60, tileY: 8, patrolRadius: 6 },
       { kind: 'shroomling', tileX: 105, tileY: 13, patrolRadius: 3, isElite: true },
       { kind: 'beetle', tileX: 148, tileY: 15, patrolRadius: 4, isElite: true, dropMushroom: 'red' },
-      // Rock Golem Mid-Boss! Defeating it drops the Quake Hammer!
       { kind: 'rock_golem', tileX: 200, tileY: 15, dropWeapon: 'hammer', dropMushroom: 'red' },
+    ],
+    tutorials: [
+      {
+        id: 'mine_cart',
+        minTileX: 18,
+        maxTileX: 23,
+        text: '等矿车靠近，跳上车斗。它到另一边时再跳上岸！',
+      },
+      {
+        id: 'mine_seam',
+        minTileX: 183,
+        maxTileX: 189,
+        text: '让傀儡瞄准发亮的裂晶，锁定后躲开。它砸中裂晶时会露出晶核！',
+      },
     ],
     props: [
       propAt('mine_support', 4, BASE_GROUND_ROW),
@@ -664,7 +744,10 @@ function buildLevel4Mine(): LevelDefinition {
       propAt('crystal_cluster', 146, BASE_GROUND_ROW),
       propAt('lantern', 166, BASE_GROUND_ROW),
       propAt('mine_support', 180, BASE_GROUND_ROW),
+      propAt('lantern', 189, BASE_GROUND_ROW),
+      propAt('crystal_seam', 194, BASE_GROUND_ROW, 'front'),
       propAt('crystal_cluster', 196, BASE_GROUND_ROW),
+      propAt('crystal_seam', 210, BASE_GROUND_ROW, 'front'),
       propAt('crystal_cluster', 218, BASE_GROUND_ROW),
       propAt('signpost', 232, BASE_GROUND_ROW),
       propAt('campfire', 237, BASE_GROUND_ROW),
@@ -690,6 +773,8 @@ function buildLevel5Volcano(): LevelDefinition {
   // Obsidian walkways & high gauntlets
   addPlatform(tiles, 15, 20, 13, TileType.OneWayWood);
   addPlatform(tiles, 34, 42, 13, TileType.OneWayWood);
+  addPlatform(tiles, 44, 47, 15, TileType.OneWayWood);
+  addPlatform(tiles, 68, 72, 14, TileType.OneWayWood);
   addPlatform(tiles, 70, 78, 12, TileType.OneWayWood);
   addPlatform(tiles, 112, 136, 13, TileType.OneWayWood); // Mario Spike Pipe Gauntlet!
   addPlatform(tiles, 130, 138, 10, TileType.OneWayWood); // Explosive Pumpkin Cannon Altar!
@@ -713,13 +798,14 @@ function buildLevel5Volcano(): LevelDefinition {
     checkpoints: [
       { x: 84, y: 15 },
       { x: 168, y: 15 },
+      { x: 205, y: 15 },
     ],
     goalTileX: 236,
     hasBoss: false,
-    bossArenaStartTileX: 206,
+    bossArenaStartTileX: 207,
     stageBossKind: 'boss_lava_lizard',
     bossTitle: '熔岩之王 · 烈焰炎魔蜥',
-    bossSubtitle: '岩浆火雨 · 借热浪 S+J 下劈踩背暴击！',
+    bossSubtitle: '躲开冲锋，借热气升空，下劈发亮的背甲！',
     pipes,
     // Iconic Mario Spike Pipe Gauntlet!
     spikePipes: [
@@ -733,7 +819,8 @@ function buildLevel5Volcano(): LevelDefinition {
       { tileX: 56, topTileY: 8, widthTiles: 4, heightTiles: 8, style: 'heat' },
       { tileX: 146, topTileY: 7, widthTiles: 4, heightTiles: 9, style: 'heat' },
       { tileX: 196, topTileY: 8, widthTiles: 4, heightTiles: 8, style: 'heat' },
-      { tileX: 215, topTileY: 8, widthTiles: 3, heightTiles: 8, style: 'heat' },
+      { tileX: 213, topTileY: 10, widthTiles: 3, heightTiles: 6, style: 'heat' },
+      { tileX: 228, topTileY: 10, widthTiles: 3, heightTiles: 6, style: 'heat' },
     ],
     movingPlatforms: [
       { startTileX: 23, startTileY: 15, endTileX: 29, endTileY: 13, widthTiles: 4, speed: 1.6, style: 'obsidian' },
@@ -769,7 +856,6 @@ function buildLevel5Volcano(): LevelDefinition {
       { kind: 'golden', tileX: 117, tileY: 12 },
       { kind: 'red', tileX: 163, tileY: 11 },
       { kind: 'glow', tileX: 208, tileY: 15 },
-      { kind: 'golden', tileX: 220, tileY: 15 },
     ],
     clues: [{ clueId: 'fire_apron', name: '小井的防火围裙', tileX: 236, tileY: 15 }],
     enemies: [
@@ -781,9 +867,33 @@ function buildLevel5Volcano(): LevelDefinition {
       { kind: 'crow', tileX: 148, tileY: 7, patrolRadius: 6 },
       { kind: 'shroomling', tileX: 166, tileY: 11, patrolRadius: 3 },
       { kind: 'lava_slime', tileX: 180, tileY: 15, patrolRadius: 4, isElite: true },
-      { kind: 'lava_slime', tileX: 212, tileY: 15, patrolRadius: 5, dropMushroom: 'golden' },
-      // Stage 5 Boss: Molten Lava Lizard!
       { kind: 'boss_lava_lizard', tileX: 226, tileY: 15, dropMushroom: 'red' },
+    ],
+    tutorials: [
+      {
+        id: 'volcano_spike',
+        minTileX: 40,
+        maxTileX: 45,
+        text: '在地面就能练习。跳到尖刺管上方再下劈，踩中会弹起来。',
+      },
+      {
+        id: 'volcano_heat',
+        minTileX: 50,
+        maxTileX: 55,
+        text: '让热气把你托起来。飞到足够高时往侧面走，离开热气才能落下去。',
+      },
+      {
+        id: 'volcano_bridge',
+        minTileX: 68,
+        maxTileX: 73,
+        text: '从低台跳到上面，踩开关能放下前面的岩浆栈桥。',
+      },
+      {
+        id: 'volcano_lizard',
+        minTileX: 202,
+        maxTileX: 206,
+        text: '炎蜥停下时背甲会发亮。借热气飞到它上方，往下落时下劈！',
+      },
     ],
     props: [
       propAt('lava_pillar', 3, BASE_GROUND_ROW),
@@ -795,6 +905,9 @@ function buildLevel5Volcano(): LevelDefinition {
       propAt('lava_pillar', 160, BASE_GROUND_ROW),
       propAt('lantern', 166, BASE_GROUND_ROW),
       propAt('lava_pillar', 212, BASE_GROUND_ROW),
+      propAt('vent_grate', 213, BASE_GROUND_ROW),
+      propAt('lava_pillar', 222, BASE_GROUND_ROW),
+      propAt('vent_grate', 228, BASE_GROUND_ROW),
       propAt('signpost', 234, BASE_GROUND_ROW),
       propAt('campfire', 239, BASE_GROUND_ROW),
     ],
@@ -845,7 +958,8 @@ function buildLevel6Ruins(): LevelDefinition {
     spawnTile: { x: 4, y: 14 },
     checkpoints: [
       { x: 82, y: 15 },
-      { x: 181, y: 15 }, // Right beside Pre-Boss Armory & Seal Pedestal!
+      { x: 181, y: 15 },
+      { x: 190, y: 15 },
     ],
     goalTileX: 238,
     hasBoss: true,
@@ -854,7 +968,7 @@ function buildLevel6Ruins(): LevelDefinition {
     bossTitle: '暗影皇座 · 三形态进化史莱姆王',
     bossSubtitle: '绿冠 → 紫晶荆棘 → 浮空星冠领主！',
     sealPedestalTileX: 188,
-    xiaoJingTile: { x: 238, y: 14 },
+    xiaoJingTile: { x: 238, y: 15 },
     pipes,
     spikePipes: [
       { tileX: 46, topTileY: 14, heightTiles: 2, cycleOffset: 0.3 },
@@ -942,6 +1056,12 @@ export const ALL_LEVELS: LevelDefinition[] = [
   buildLevel5Volcano(),
   buildLevel6Ruins(),
 ];
+
+export function getAdventureResumeIndex(clues: readonly ClueId[], rescued: boolean): number | null {
+  const firstMissing = ALL_LEVELS.findIndex((level) => level.clues.some((clue) => !clues.includes(clue.clueId)));
+  if (firstMissing >= 0) return firstMissing;
+  return rescued ? null : ALL_LEVELS.length - 1;
+}
 
 export function getLevelDefinition(index: number): LevelDefinition {
   const clamped = Math.max(0, Math.min(ALL_LEVELS.length - 1, index));

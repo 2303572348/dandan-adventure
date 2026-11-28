@@ -195,6 +195,7 @@ export type DialogueSpeaker =
   | 'boss'
   | 'golem'
   | 'pedestal'
+  | 'letter'
   | 'narrator';
 
 export interface DialogueLine {
@@ -338,6 +339,14 @@ export type EnemyKind =
   | 'boss_lava_lizard'
   | 'boss_slime';
 
+export interface QueenSweep {
+  lane: 'floor' | 'canopy';
+  direction: Facing;
+  floorY: number;
+  returnX: number;
+  returnY: number;
+}
+
 export interface EnemyState {
   id: number;
   kind: EnemyKind;
@@ -353,7 +362,7 @@ export interface EnemyState {
   maxHp: number;
   contactDamage: number;
   scoreValue: number;
-  state: 'patrol' | 'telegraph' | 'charge' | 'jump' | 'recover' | 'hover_cast';
+  state: 'patrol' | 'telegraph' | 'charge' | 'jump' | 'recover' | 'hover_cast' | 'wave_windup' | 'staggered';
   stateTimer: number;
   animTime: number;
   hitFlashTimer: number;
@@ -365,6 +374,13 @@ export interface EnemyState {
   patrolRadius: number;
   alive: boolean;
   phase: 1 | 2 | 3;
+  scarecrowAttack?: { kind: 'charge' } | { kind: 'toss'; landings: Vec2[] };
+  captainAttack?: { kind: 'charge' } | { kind: 'slam'; landingX: number; landingY?: number };
+  queenSweep?: QueenSweep;
+  golemAttack?: { kind: 'boulder'; laneY: number } | { kind: 'slam'; impact: Vec2; drops: Vec2[]; onSeam: boolean };
+  lavaAttack?: { kind: 'rush'; laneY: number; stopX: number } | { kind: 'embers'; landings: Vec2[] };
+  finalAttack?: { kind: 'charge'; laneY: number } | { kind: 'slam' | 'dive'; landing: Vec2 } | { kind: 'stars'; center: Vec2 };
+  encounterBossId?: number;
   isElite?: boolean;
   dropMushroom?: MushroomKind;
   dropWeapon?: WeaponKind;
@@ -372,6 +388,7 @@ export interface EnemyState {
 
 export type ProjectileKind =
   | 'spore'
+  | 'spore_current'
   | 'slime_wave'
   | 'boss_star'
   | 'boulder'
@@ -413,6 +430,7 @@ export interface Projectile {
 }
 
 export interface MushroomItem {
+  encounterBossId?: number;
   id: number;
   kind: MushroomKind;
   x: number;
@@ -568,15 +586,20 @@ export type PropKind =
   | 'flower_red'
   | 'flower_blue'
   | 'seashell'
+  | 'pier_railing'
   | 'fence'
   | 'mailbox'
   | 'lantern'
   | 'tree_oak'
   | 'tree_pine'
   | 'giant_mushroom_bg'
+  | 'firefly_lantern'
   | 'crystal_cluster'
+  | 'crystal_seam'
   | 'mine_support'
   | 'lava_pillar'
+  | 'vent_grate'
+  | 'soup_pot'
   | 'ruin_pillar'
   | 'ruin_arch'
   | 'signpost'
@@ -776,6 +799,7 @@ export interface GameAudioEvents {
   checkpointLit?: boolean;
   campfireHeal?: boolean;
   clueFound?: boolean;
+  shellWhistle?: boolean;
   sealOpen?: boolean;
   bossTransform?: boolean;
   deflect?: boolean;
@@ -790,6 +814,19 @@ export interface GameAudioEvents {
   jettTreat?: boolean;
   xiaoJingScold?: boolean;
   bossIntro?: boolean;
+  scarecrowWindup?: 'charge' | 'toss';
+  armorBlock?: boolean;
+  scarecrowLand?: boolean;
+  captainWindup?: 'charge' | 'slam';
+  captainStagger?: boolean;
+  queenWindup?: QueenSweep['lane'];
+  queenBlink?: boolean;
+  golemWindup?: 'boulder' | 'slam';
+  golemSeam?: boolean;
+  lavaWindup?: 'rush' | 'embers';
+  lavaBackStrike?: boolean;
+  finalWindup?: 'charge' | 'slam' | 'dive' | 'stars';
+  rescueXiaoJing?: boolean;
   blessingPick?: boolean;
   lightningStrike?: boolean;
 }
@@ -867,6 +904,7 @@ export interface GameState {
   bossTriggered: boolean;
   bossMushroomRespawnTimer: number;
   xiaoJingPos: Vec2 | null;
+  xiaoJingRescueReady: boolean;
   xiaoJingFreed: boolean;
   totemOverlayTimer: number;
   journalOpen: boolean;

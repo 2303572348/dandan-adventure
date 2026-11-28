@@ -17,11 +17,11 @@ export interface BossRushWaveSpec {
 }
 
 export const BOSS_RUSH_WAVES: BossRushWaveSpec[] = [
-  { kind: 'boss_scarecrow', title: '第 1 战 · 暴走南瓜稻草人', subtitle: '旋风镰刀与弹跳南瓜雨' },
-  { kind: 'boss_crab', title: '第 2 战 · 海盗巨钳蟹船长', subtitle: '重砸掀浪与大钳蟹突袭' },
-  { kind: 'boss_mushroom', title: '第 3 战 · 幻光菌伞女王', subtitle: '瞬移荧光孢子星阵' },
-  { kind: 'rock_golem', title: '第 4 战 · 晶石岩石傀儡·觉醒', subtitle: '震地钟乳石与滚石重压' },
-  { kind: 'boss_lava_lizard', title: '第 5 战 · 熔岩炎魔蜥', subtitle: '炽热火雨 · 下劈踩背暴击！' },
+  { kind: 'boss_scarecrow', title: '第 1 战 · 暴走南瓜稻草人', subtitle: '跳过镰刀，躲开南瓜落点，等待护甲打开' },
+  { kind: 'boss_crab', title: '第 2 战 · 海盗巨钳蟹船长', subtitle: '攻击背后，或把浪打回去掀开钳盾' },
+  { kind: 'boss_mushroom', title: '第 3 战 · 幻光菌伞女王', subtitle: '看孢子扫哪一层，换到安全的高度' },
+  { kind: 'rock_golem', title: '第 4 战 · 晶石岩石傀儡·觉醒', subtitle: '引它砸中发光的裂晶，趁晶核露出时追击' },
+  { kind: 'boss_lava_lizard', title: '第 5 战 · 熔岩炎魔蜥', subtitle: '借热气升空，下劈发亮的背甲' },
   { kind: 'boss_slime', title: '最终战 · 三形态进化史莱姆王', subtitle: '绿冠 → 紫晶 → 浮空星冠终极决战' },
 ];
 
@@ -102,6 +102,27 @@ export function spawnBossRushWave(
   state.level.stageBossKind = spec.kind;
   state.level.bossTitle = spec.title;
   state.level.bossSubtitle = spec.subtitle;
+  state.level.props = state.level.props.filter((prop) => prop.kind !== 'crystal_seam' && prop.kind !== 'vent_grate');
+  state.updrafts = state.updrafts.filter((zone) => zone.style !== 'heat');
+  if (spec.kind === 'rock_golem') {
+    for (const tileX of [13, 29]) {
+      state.level.props.push({
+        kind: 'crystal_seam',
+        x: tileX * TILE_SIZE,
+        y: 16 * TILE_SIZE,
+        layer: 'front',
+      });
+    }
+  }
+  if (spec.kind === 'boss_lava_lizard') {
+    for (const tileX of [11, 31]) {
+      state.updrafts.push({
+        x: tileX * TILE_SIZE, y: 10 * TILE_SIZE, w: 3 * TILE_SIZE, h: 6 * TILE_SIZE,
+        style: 'heat', strength: 1220,
+      });
+      state.level.props.push({ kind: 'vent_grate', x: tileX * TILE_SIZE, y: 16 * TILE_SIZE, layer: 'back' });
+    }
+  }
 
   // Clear leftover enemy projectiles & minions
   state.projectiles = state.projectiles.filter((p) => !p.fromEnemy);

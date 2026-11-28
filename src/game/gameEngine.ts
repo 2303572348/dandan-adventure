@@ -12,7 +12,7 @@ import {
   triggerPumpkinExplosion,
   updateBondUltimate,
 } from './combat';
-import { createEnemy, updateEnemies } from './enemies';
+import { createEnemy, getBossArenaBounds, updateEnemies } from './enemies';
 import {
   buildHomesteadLevel,
   findNearbyHomesteadStation,
@@ -21,9 +21,12 @@ import {
   XIAO_JING_CHATTER_LINES,
 } from './homestead';
 import { compileCustomLevel } from './levelEditor';
-import { ALL_LEVELS, getLevelDefinition } from './levels';
+import { ALL_LEVELS, getAdventureResumeIndex, getLevelDefinition } from './levels';
 import {
+  canRescueXiaoJing,
   equipFromPedestal,
+  findNearbyMailbox,
+  isStageClueLocked,
   tryEnterWarpPipe,
   updateBreakables,
   updateMovingPlatforms,
@@ -49,9 +52,12 @@ import {
 import {
   ALL_CLUE_IDS,
   CLUE_DIALOGUE,
+  FARM_LETTER,
   getSealMissingDialogue,
+  HOMECOMING_DIALOGUE,
   LEVEL_INTRO_DIALOGUE,
   SEAL_UNLOCK_DIALOGUE,
+  VICTORY_REUNION_DIALOGUE,
 } from './story';
 import {
   COYOTE_TIME,
@@ -66,7 +72,9 @@ import {
   JUMP_BUFFER_TIME,
   JUMP_VELOCITY,
   LevelDefinition,
+  MushroomItem,
   MushroomKind,
+  MushroomSpawn,
   PersistentProgress,
   PLAYER_ACCEL,
   PLAYER_AIR_ACCEL,
@@ -193,6 +201,25 @@ function createPlayerAtSpawn(
   };
 }
 
+function createMushroomItem(
+  spawn: MushroomSpawn,
+  id: number,
+  bobPhase = 0,
+  encounterBossId?: number,
+): MushroomItem {
+  return {
+    id,
+    kind: spawn.kind,
+    x: spawn.tileX * TILE_SIZE + 1,
+    y: (spawn.tileY + 1) * TILE_SIZE - 14,
+    w: 14,
+    h: 14,
+    bobPhase,
+    collected: false,
+    encounterBossId,
+  };
+}
+
 function buildStateFromLevel(
   level: LevelDefinition,
   mode: GameMode,
@@ -223,16 +250,11 @@ function buildStateFromLevel(
 
   let nextEntityId = 1;
   const enemies = level.enemies.map((sp) => createEnemy(nextEntityId++, sp));
-  const mushrooms = level.mushrooms.map((m, idx) => ({
-    id: nextEntityId++,
-    kind: m.kind,
-    x: m.tileX * TILE_SIZE + 1,
-    y: (m.tileY + 1) * TILE_SIZE - 14,
-    w: 14,
-    h: 14,
-    bobPhase: idx * 0.9,
-    collected: false,
-  }));
+  const finalBoss = level.stageBossKind === 'boss_slime' ? enemies.find((enemy) => enemy.kind === 'boss_slime') : undefined;
+  const mushrooms = level.mushrooms.map((m, idx) => createMushroomItem(
+    m, nextEntityId++, idx * 0.9,
+    m.tileX >= (level.bossArenaStartTileX ?? Infinity) ? finalBoss?.id : undefined,
+  ));
 
   const chests = level.chests.map((c) => ({
     id: nextEntityId++,
@@ -258,7 +280,7 @@ function buildStateFromLevel(
   }));
 
   const cluesOnMap = level.clues
-    .filter((c) => opts?.isCustomLevelTest || !player.clues.includes(c.clueId))
+    .filter((c) => !level.hasBoss || opts?.isCustomLevelTest || !player.clues.includes(c.clueId))
     .map((c, idx) => ({
       id: nextEntityId++,
       clueId: c.clueId,
@@ -414,6 +436,7 @@ function buildStateFromLevel(
     sealUnlocked: !level.hasBoss || Boolean(opts?.isBossRush),
     bossTriggered: Boolean(opts?.isCustomLevelTest && level.bossArenaStartTileX),
     bossMushroomRespawnTimer: 11,
+    xiaoJingRescueReady: false,
     xiaoJingPos: level.xiaoJingTile
       ? {
           x: level.xiaoJingTile.x * TILE_SIZE,
@@ -446,13 +469,39 @@ export function createGameState(
   });
 }
 
+export function createTitleState(save = loadSaveData()): GameState {
+  const levelIndex = getAdventureResumeIndex(save.clues, save.xiaoJingRescued) ?? 0;
+  return buildStateFromLevel(getLevelDefinition(levelIndex), 'title', save, undefined, {
+    playIntroDialogue: false,
+  });
+}
+
 export function enterHomestead(carry?: PersistentProgress): GameState {
   const save = carry?.saveData ?? loadSaveData();
   const level = buildHomesteadLevel();
+  if (save.xiaoJingRescued) {
+    level.props.push({ kind: 'soup_pot', x: 32 * TILE_SIZE, y: 16 * TILE_SIZE, layer: 'front' });
+  }
   return buildStateFromLevel(level, 'playing', save, carry, {
     playIntroDialogue: false,
     isHomestead: true,
   });
+}
+
+function returnFromVictory(state: GameState): GameState {
+  const home = enterHomestead(extractProgress(state));
+  if (!state.isBossRush && state.xiaoJingFreed && home.xiaoJingPos) {
+    home.player.x = home.xiaoJingPos.x - 42;
+    home.player.y = 16 * TILE_SIZE - home.player.h;
+    home.cat.x = home.xiaoJingPos.x + 23;
+    home.cat.y = 16 * TILE_SIZE - home.cat.h;
+    home.cat.facing = -1;
+    home.cat.idleAction = 'loaf';
+    home.cameraX = home.player.x - WORLD_VIEW_W * 0.43;
+    home.stageBannerTimer = 0;
+    home.dialogueQueue.push(...HOMECOMING_DIALOGUE);
+  }
+  return home;
 }
 
 export function startBossRush(
@@ -526,6 +575,8 @@ export function respawnAtCheckpoint(state: GameState): void {
   state.cat.mood = 'calm';
   state.cat.idleAction = 'none';
 
+  state.hitStopTimer = 0;
+  state.shakeTimer = 0;
   state.projectiles = [];
   state.floatingTexts.push({
     x: cpX + 8,
@@ -540,35 +591,48 @@ export function respawnAtCheckpoint(state: GameState): void {
 
   if (state.bossTriggered) {
     const boss = state.enemies.find((e) => e.kind === state.level.stageBossKind);
-    if (boss) {
-      boss.alive = true;
-      boss.phase = 1;
-      boss.hp = boss.maxHp;
-      boss.x = boss.homeX;
-      boss.y = boss.homeY;
-      boss.vx = 0;
-      boss.vy = 0;
-      boss.state = 'patrol';
-      boss.stateTimer = 0.8;
+    const spawn = state.level.enemies.find((enemy) => enemy.kind === state.level.stageBossKind);
+    if (boss && spawn) {
+      const replacement = createEnemy(boss.id, spawn);
+      state.enemies = state.enemies.filter((enemy) => enemy.encounterBossId !== boss.id)
+        .map((enemy) => enemy.id === boss.id ? replacement : enemy);
+      if (boss.kind === 'boss_slime') {
+        const arenaStart = state.level.bossArenaStartTileX ?? Infinity;
+        state.mushrooms = state.mushrooms.filter((item) => item.encounterBossId !== boss.id);
+        for (const mushroom of state.level.mushrooms) {
+          if (mushroom.tileX >= arenaStart) {
+            state.mushrooms.push(createMushroomItem(mushroom, state.nextEntityId++, 0, boss.id));
+          }
+        }
+        state.bossMushroomRespawnTimer = 11;
+        state.player.speedBuffTimer = 0;
+        state.player.attackSpeedBuffTimer = 0;
+      }
     }
     state.bossTriggered = false;
+    state.bossIntroTimer = 0;
   }
 }
 
 function updateCheckpoints(state: GameState, dt: number, audio: GameAudioEvents): void {
   const { player } = state;
+  const arenaStart = state.level.bossArenaStartTileX;
   let restingNearLit = false;
 
   for (const cp of state.checkpoints) {
     const cpX = cp.tileX * TILE_SIZE + 8;
     const cpY = (cp.tileY + 1) * TILE_SIZE - 10;
     const dist = Math.hypot(player.x + player.w * 0.5 - cpX, player.y + player.h * 0.5 - cpY);
+    // Entering the arena also lights a campfire just outside it, even from a jump.
+    const atBossEntrance = state.bossTriggered && arenaStart !== undefined &&
+      cp.tileX < arenaStart && arenaStart - cp.tileX <= 3;
 
-    if (!cp.lit && dist < 34) {
+    if (!cp.lit && (dist < 34 || atBossEntrance)) {
       cp.lit = true;
       state.lastCheckpointId = cp.id;
       audio.checkpointLit = true;
-      player.hp = Math.min(player.maxHp, player.hp + 2);
+      player.hp = atBossEntrance && state.level.stageBossKind === 'boss_slime'
+        ? player.maxHp : Math.min(player.maxHp, player.hp + 2);
       state.floatingTexts.push({
         x: cpX,
         y: cpY - 16,
@@ -595,7 +659,7 @@ function updateCheckpoints(state: GameState, dt: number, audio: GameAudioEvents)
       }
     } else if (cp.lit && dist < 54) {
       state.lastCheckpointId = cp.id;
-      if (player.idleTime >= 1.8 && player.hp < player.maxHp) {
+      if (!state.bossTriggered && player.idleTime >= 1.8 && player.hp < player.maxHp) {
         restingNearLit = true;
       }
     }
@@ -624,6 +688,8 @@ function updateCheckpoints(state: GameState, dt: number, audio: GameAudioEvents)
 }
 
 function updateClues(state: GameState, dt: number, audio: GameAudioEvents): void {
+  if (isStageClueLocked(state)) return;
+
   const { player } = state;
   for (const clue of state.cluesOnMap) {
     if (clue.collected) continue;
@@ -641,15 +707,16 @@ function updateClues(state: GameState, dt: number, audio: GameAudioEvents): void
 
     if (!player.clues.includes(clue.clueId)) {
       player.clues.push(clue.clueId);
+      const bonusCoins = hasBlessing(state, 'gold_magnet') ? 50 : 25;
+      player.coins += bonusCoins;
+      state.saveData.stats.stagesCleared += 1;
+      evaluateAchievements(state, audio);
     }
-    const bonusCoins = hasBlessing(state, 'gold_magnet') ? 50 : 25;
-    player.coins += bonusCoins;
     player.score += 250;
-    state.saveData.stats.stagesCleared += 1;
     audio.clueFound = true;
+    if (clue.clueId === 'shell_whistle') audio.shellWhistle = true;
     state.cat.mood = 'love';
     state.cat.moodTimer = 2.0;
-    evaluateAchievements(state, audio);
 
     for (let i = 0; i < 18; i++) {
       const a = (Math.PI * 2 * i) / 18;
@@ -687,6 +754,26 @@ function handleInteractKey(state: GameState, audio: GameAudioEvents): void {
       return;
     }
     triggerHugJett(state, audio);
+    return;
+  }
+
+  if (findNearbyMailbox(state)) {
+    state.dialogueQueue.push(FARM_LETTER);
+    state.dialogueCharCount = 0;
+    audio.switchClick = true;
+    return;
+  }
+
+  if (canRescueXiaoJing(state)) {
+    state.xiaoJingRescueReady = false;
+    state.xiaoJingFreed = true;
+    state.cat.mood = 'love';
+    state.cat.moodTimer = 5;
+    state.dialogueQueue.push(...VICTORY_REUNION_DIALOGUE);
+    state.dialogueCharCount = 0;
+    state.dialoguePostAction = 'victory';
+    audio.rescueXiaoJing = true;
+    evaluateAchievements(state, audio);
     return;
   }
 
@@ -918,10 +1005,12 @@ function updatePlayer(
       if (moveDir !== 0) {
         player.facing = moveDir > 0 ? 1 : -1;
         const accel = (player.onGround ? PLAYER_ACCEL : PLAYER_AIR_ACCEL) * speedMul;
-        player.vx += moveDir * accel * dt;
-        if (Math.abs(player.vx) > maxSpeed && player.attackTimer <= 0) {
-          player.vx = Math.sign(player.vx) * maxSpeed;
-        }
+        const forwardSpeed = player.vx * moveDir;
+        // Let sword lunges carry momentum, then ease back to running speed.
+        const nextSpeed = forwardSpeed > maxSpeed && player.attackTimer > 0
+          ? Math.max(maxSpeed, forwardSpeed - PLAYER_FRICTION * dt)
+          : Math.min(maxSpeed, forwardSpeed + accel * dt);
+        player.vx = moveDir * nextSpeed;
       } else if (player.onGround) {
         const decel = PLAYER_FRICTION * dt;
         if (Math.abs(player.vx) <= decel) {
@@ -971,10 +1060,16 @@ function updatePlayer(
     state.bossTriggered && level.bossArenaStartTileX
       ? level.bossArenaStartTileX * TILE_SIZE
       : 0;
-  const maxX =
-    level.sealPedestalTileX && !state.sealUnlocked
-      ? level.sealPedestalTileX * TILE_SIZE + 8
-      : level.widthTiles * TILE_SIZE;
+  let maxX = level.widthTiles * TILE_SIZE;
+  if (level.sealPedestalTileX && !state.sealUnlocked) {
+    maxX = level.sealPedestalTileX * TILE_SIZE + 8;
+  } else if (state.bossTriggered && (
+    level.stageBossKind === 'boss_scarecrow' || level.stageBossKind === 'boss_crab' ||
+    level.stageBossKind === 'boss_mushroom' || level.stageBossKind === 'rock_golem' ||
+    level.stageBossKind === 'boss_lava_lizard' || level.stageBossKind === 'boss_slime'
+  )) {
+    maxX = getBossArenaBounds(level).right;
+  }
 
   const moveRes = moveAndCollide(
     player,
@@ -1073,7 +1168,7 @@ function updateProjectiles(state: GameState, dt: number, audio: GameAudioEvents)
       }
     }
 
-    if (proj.kind === 'pumpkin' || proj.kind === 'boulder' || proj.kind === 'enemy_pumpkin' || proj.kind === 'magma_ball') {
+    if (proj.kind === 'pumpkin' || proj.kind === 'enemy_pumpkin' || proj.kind === 'magma_ball') {
       proj.vy += 420 * dt;
     } else if (proj.kind === 'acorn') {
       proj.vy += 110 * dt;
@@ -1084,7 +1179,12 @@ function updateProjectiles(state: GameState, dt: number, audio: GameAudioEvents)
     proj.x += proj.vx * dt;
     proj.y += proj.vy * dt;
 
-    // Terrain collisions for arcing bombs, bouncing enemy pumpkins & cat meteors!
+    if (proj.kind === 'sea_wave' || proj.kind === 'spore_current' || proj.kind === 'boulder') {
+      const { left, right } = getBossArenaBounds(state.level);
+      if (proj.x < left - proj.radius || proj.x > right + proj.radius) proj.life = 0;
+    }
+
+    // Terrain collisions for arcing bombs, enemy pumpkins and cat meteors.
     const tx = Math.floor(proj.x / TILE_SIZE);
     const ty = Math.floor(proj.y / TILE_SIZE);
     const hitSolid = Boolean(state.tiles[ty] && isSolidTile(state.tiles[ty][tx]));
@@ -1113,11 +1213,23 @@ function updateProjectiles(state: GameState, dt: number, audio: GameAudioEvents)
         proj.stunDuration ?? 1.5
       );
       proj.life = 0;
-    } else if (proj.kind === 'enemy_pumpkin' && hitSolid && proj.bouncesLeft > 0) {
-      proj.bouncesLeft -= 1;
-      proj.y = ty * TILE_SIZE - proj.radius - 1;
-      proj.vy = -175;
-    } else if ((proj.kind === 'magma_ball' || proj.kind === 'stalactite') && hitSolid) {
+    } else if (proj.kind === 'enemy_pumpkin' && hitSolid) {
+      proj.life = 0;
+      audio.scarecrowLand = true;
+      for (let i = 0; i < 8; i++) {
+        state.particles.push({
+          x: proj.x,
+          y: ty * TILE_SIZE - 2,
+          vx: (Math.random() - 0.5) * 102,
+          vy: -25 - Math.random() * 64,
+          size: i % 2 === 0 ? 2 : 3,
+          color: i % 2 === 0 ? '#ffe5a0' : '#ef7928',
+          life: 0.38,
+          maxLife: 0.38,
+          gravity: 160,
+        });
+      }
+    } else if ((proj.kind === 'magma_ball' || proj.kind === 'stalactite' || proj.kind === 'boulder') && hitSolid) {
       proj.life = 0;
     }
 
@@ -1169,10 +1281,9 @@ function updateCamera(state: GameState, dt: number): void {
   let targetX: number;
   if (state.bossTriggered && level.bossArenaStartTileX) {
     const arenaStartPx = level.bossArenaStartTileX * TILE_SIZE;
-    targetX = Math.max(
-      arenaStartPx,
-      Math.min(maxCamX, player.x + player.w * 0.5 - WORLD_VIEW_W * 0.45)
-    );
+    targetX = Math.min(maxCamX, Math.max(
+      arenaStartPx, player.x + player.w * 0.5 - WORLD_VIEW_W * 0.45
+    ));
   } else {
     targetX = player.x + player.w * 0.5 + player.facing * 26 - WORLD_VIEW_W * 0.44;
     targetX = Math.max(0, Math.min(maxCamX, targetX));
@@ -1345,7 +1456,7 @@ export function stepGame(
     }
     if (
       state.stageClearTimer > 0.7 &&
-      (input.confirmPressed || input.jumpPressed || (!state.isCustomLevelTest && state.stageClearTimer > 5.0))
+      (input.confirmPressed || input.jumpPressed)
     ) {
       if (state.isCustomLevelTest) {
         state.mode = 'editor';
@@ -1361,16 +1472,8 @@ export function stepGame(
     state.player.animTime += dt;
     state.cat.animTime += dt;
     updateEffects(state, dt);
-    if (input.homesteadPressed) {
-      const fresh = enterHomestead(extractProgress(state));
-      Object.assign(state, fresh);
-      audio.jump = true;
-      return audio;
-    }
-    if (input.confirmPressed || input.jumpPressed) {
-      const carry = extractProgress(state);
-      const fresh = enterHomestead(carry);
-      Object.assign(state, fresh);
+    if (input.homesteadPressed || input.confirmPressed || input.jumpPressed) {
+      Object.assign(state, returnFromVictory(state));
       audio.jump = true;
     }
     return audio;
@@ -1504,27 +1607,17 @@ export function stepGame(
     state.bossMushroomRespawnTimer -= dt;
     if (state.bossMushroomRespawnTimer <= 0) {
       state.bossMushroomRespawnTimer = 11.5;
-      const arenaStartPx = (state.level.bossArenaStartTileX ?? 192) * TILE_SIZE;
-      const activeArenaMushrooms = state.mushrooms.filter(
-        (m) => !m.collected && m.x >= arenaStartPx
-      ).length;
-      if (activeArenaMushrooms < 3) {
-        const spots: Array<{ tx: number; ty: number; kind: MushroomKind }> = [
-          { tx: 201, ty: 12, kind: 'red' },
-          { tx: 214, ty: 9, kind: 'glow' },
-          { tx: 225, ty: 12, kind: 'golden' },
-        ];
-        const pick = spots[Math.floor(Math.random() * spots.length)];
-        state.mushrooms.push({
-          id: state.nextEntityId++,
-          kind: pick.kind,
-          x: pick.tx * TILE_SIZE + 1,
-          y: pick.ty * TILE_SIZE - 14,
-          w: 14,
-          h: 14,
-          bobPhase: 0,
-          collected: false,
-        });
+      const boss = state.enemies.find((enemy) => enemy.alive && enemy.kind === 'boss_slime');
+      const arenaStart = state.level.bossArenaStartTileX ?? Infinity;
+      if (boss) {
+        const supplies = state.mushrooms.filter((m) => !m.collected && m.encounterBossId === boss.id);
+        const emptySpots = state.level.mushrooms.filter((m) =>
+          m.tileX >= arenaStart && !supplies.some((item) => item.x === m.tileX * TILE_SIZE + 1)
+        );
+        if (supplies.length < 3 && emptySpots.length > 0) {
+          const pick = emptySpots[Math.floor(Math.random() * emptySpots.length)];
+          state.mushrooms.push(createMushroomItem(pick, state.nextEntityId++, 0, boss.id));
+        }
       }
     }
   }

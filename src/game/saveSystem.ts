@@ -300,6 +300,7 @@ export function loadSaveData(): SaveData {
     return {
       ...def,
       ...parsed,
+      clues: Array.isArray(parsed.clues) ? parsed.clues : def.clues,
       weaponLevels: { ...def.weaponLevels, ...(parsed.weaponLevels ?? {}) },
       stats: { ...def.stats, ...(parsed.stats ?? {}) },
       customLevels:

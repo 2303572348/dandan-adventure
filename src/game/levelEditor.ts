@@ -1,3 +1,4 @@
+import { isBossKind } from './combat';
 import {
   BiomeId,
   CustomLevelData,
@@ -342,14 +343,7 @@ export function compileCustomLevel(data: CustomLevelData): LevelDefinition {
     );
   });
 
-  const hasCustomBoss = data.enemies.some(
-    (e) =>
-      e.kind === 'boss_scarecrow' ||
-      e.kind === 'boss_crab' ||
-      e.kind === 'boss_mushroom' ||
-      e.kind === 'boss_lava_lizard' ||
-      e.kind === 'boss_slime'
-  );
+  const hasCustomBoss = data.enemies.some((e) => isBossKind(e.kind));
 
   return {
     index: 99,

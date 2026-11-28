@@ -1,5 +1,14 @@
-import { drawBiomeBackground, drawBiomeProp, drawBiomeWeather } from './biomeArt';
-import { drawCustomBiomeBoss, drawJettCostumeOverlay } from './bossAndCostumeArt';
+import {
+  drawBiomeBackground, drawBiomeProp, drawBiomePropShadow, drawBiomeVignette,
+  drawBiomeWeather, drawTerrainTile, drawWaterTile,
+} from './biomeArt';
+import {
+  drawBossAttackMarkers,
+  drawCrystalRoller,
+  drawCustomBiomeBoss,
+  drawGolemCore,
+  drawJettCostumeOverlay,
+} from './bossAndCostumeArt';
 import { renderLevelEditorHD } from './editorRenderer';
 import {
   drawAchievementToastsHD,
@@ -9,31 +18,40 @@ import {
   drawUltimateCutinHD,
   UIButton,
 } from './homesteadOverlays';
-import { BIOME_PALETTES, BiomePalette, UI_COLORS } from './palette';
+import { BIOME_ATMOSPHERE, BIOME_PALETTES, BiomePalette, UI_COLORS } from './palette';
 import {
   drawBakedSprite,
+  drawContactShadow,
+  drawItemWell,
+  drawPixelGlow,
   drawPixelLine,
+  drawPixelMeter,
   drawPixelText,
   drawStardewPanel,
 } from './pixelRenderer';
 import { getSpriteAtlas, SpriteAtlas } from './sprites';
-import { BLESSING_MAP } from '../game/blessings';
+import { BLESSING_MAP, hasBlessing } from '../game/blessings';
 import { getActiveWeapon, isBossKind } from '../game/combat';
 import { findNearbyHomesteadStation } from '../game/homestead';
 import { EditorState } from '../game/levelEditor';
-import { ALL_LEVELS } from '../game/levels';
+import { ALL_LEVELS, getAdventureResumeIndex } from '../game/levels';
+import { canRescueXiaoJing, findNearbyMailbox, isStageClueLocked } from '../game/mechanics';
 import { MUSHROOM_INFO } from '../game/mushroomSystem';
+import { getTileAt, isOneWayTile, isSolidTile } from '../game/physics';
 import { getWeaponDisplayName } from '../game/saveSystem';
 import { ALL_CLUE_IDS, CLUE_META, WEAPON_CATALOG } from '../game/story';
 import {
   ATTACK_DURATION,
   BUFF_DURATION,
+  DASH_COOLDOWN,
+  DialogueLine,
   DialogueSpeaker,
   EnemyState,
   GameState,
   HD_HEIGHT,
   HD_WIDTH,
   MAX_MUSHROOM_POUCH,
+  MovingPlatform,
   Rect,
   TILE_SIZE,
   TileType,
@@ -56,6 +74,23 @@ export const TITLE_START_BTN: Rect = { x: 254, y: 266, w: 300, h: 48 };
 export const TITLE_HOMESTEAD_BTN: Rect = { x: 568, y: 266, w: 224, h: 48 };
 export const TITLE_BOSSRUSH_BTN: Rect = { x: 806, y: 266, w: 112, h: 48 };
 export const TITLE_EDITOR_BTN: Rect = { x: 932, y: 266, w: 120, h: 48 };
+
+function drawEnvelope(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = '#53302a';
+  ctx.fillRect(0, 0, 13, 9);
+  ctx.fillStyle = '#fff2c8';
+  ctx.fillRect(1, 1, 11, 7);
+  ctx.fillStyle = '#c68a61';
+  ctx.fillRect(2, 2, 2, 1);
+  ctx.fillRect(9, 2, 2, 1);
+  ctx.fillRect(4, 3, 5, 1);
+  ctx.fillStyle = '#b44346';
+  ctx.fillRect(5, 4, 3, 3);
+  ctx.restore();
+}
 
 function tileHash(x: number, y: number): number {
   return Math.abs(((x * 73856093) ^ (y * 19349663)) % 97);
@@ -83,13 +118,18 @@ function wrapChineseText(text: string, maxCharsPerLine: number): string[] {
 
 export class GameRenderer {
   private atlas: SpriteAtlas;
+  private trackedPlayer: GameState['player'] | null = null;
+  private footfall = {
+    time: 0, x: 0, y: 0, vy: 0, grounded: false,
+    burstTime: -Infinity, burstX: 0, burstY: 0, landed: false, strength: 0,
+  };
   public interactiveButtons: UIButton[] = [];
 
   constructor() {
     this.atlas = getSpriteAtlas();
   }
 
-  public render(ctx: CanvasRenderingContext2D, state: GameState, editor?: EditorState): void {
+  public render(ctx: CanvasRenderingContext2D, state: GameState, editor?: EditorState, touchMode = false): void {
     this.interactiveButtons = [];
 
     if (state.mode === 'editor' && editor) {
@@ -98,6 +138,7 @@ export class GameRenderer {
       return;
     }
 
+    this.trackPlayerFootfall(state);
     const palette = BIOME_PALETTES[state.level.biome];
     const t = state.elapsedTime;
 
@@ -119,7 +160,7 @@ export class GameRenderer {
     ctx.scale(WORLD_ZOOM, WORLD_ZOOM);
     ctx.imageSmoothingEnabled = false;
 
-    drawBiomeBackground(ctx, state.level.biome, palette, camX, t);
+    drawBiomeBackground(ctx, state.level.biome, palette, camX, t, camY);
 
     for (const prop of state.level.props) {
       if (prop.layer === 'back') {
@@ -130,6 +171,12 @@ export class GameRenderer {
     this.drawUpdrafts(ctx, state, camX, camY, t);
     this.drawTilemap(ctx, state, palette, camX, camY, t);
     this.drawMovingPlatforms(ctx, state, camX, camY);
+    for (const prop of state.level.props) {
+      if (prop.layer === 'back') drawBiomePropShadow(ctx, prop, camX, camY);
+    }
+    this.drawAtmosphereAndLights(ctx, state, palette, camX, camY, t);
+    this.drawEntityShadows(ctx, state, camX, camY);
+    drawBossAttackMarkers(ctx, state, camX, camY);
     this.drawSwitches(ctx, state, camX, camY);
     this.drawPipesAndSpikes(ctx, state, camX, camY, t);
     this.drawBreakables(ctx, state, camX, camY);
@@ -141,7 +188,7 @@ export class GameRenderer {
     this.drawMushrooms(ctx, state, camX, camY, t);
     this.drawXiaoJing(ctx, state, camX, camY, t);
 
-    this.drawEntityShadows(ctx, state, camX, camY);
+    this.drawFootfall(ctx, state, camX, camY);
     this.drawCatJett(ctx, state, camX, camY, t);
     this.drawDandan(ctx, state, camX, camY);
     this.drawEnemies(ctx, state, camX, camY, t);
@@ -150,14 +197,14 @@ export class GameRenderer {
 
     for (const prop of state.level.props) {
       if (prop.layer === 'front') {
+        drawBiomePropShadow(ctx, prop, camX, camY);
         drawBiomeProp(ctx, prop, camX, camY, state.level.biome, t);
       }
     }
 
     this.drawParticles(ctx, state, camX, camY);
-    this.drawAmbientMotes(ctx, state, palette, camX, t);
-    drawBiomeWeather(ctx, state.level.biome, camX, t);
-    this.drawAtmosphereAndLights(ctx, state, palette, camX, camY, t);
+    drawBiomeWeather(ctx, state.level.biome, camX, t, camY);
+    drawBiomeVignette(ctx, state.level.biome);
 
     ctx.restore();
 
@@ -171,7 +218,7 @@ export class GameRenderer {
       ctx.fillRect(0, 0, HD_WIDTH, HD_HEIGHT);
     }
 
-    this.drawWorldPromptsHD(ctx, state, camX, camY, t);
+    this.drawWorldPromptsHD(ctx, state, camX, camY, t, touchMode);
     this.drawFloatingTextsHD(ctx, state, camX, camY);
 
     if (state.totemOverlayTimer > 0) {
@@ -179,7 +226,7 @@ export class GameRenderer {
     }
 
     if (state.mode !== 'title') {
-      this.drawHudHD(ctx, state, t);
+      this.drawHudHD(ctx, state, t, touchMode);
       if (state.isHomestead) {
         this.drawHomesteadBannerCardHD(ctx, state);
       } else {
@@ -190,7 +237,7 @@ export class GameRenderer {
     drawUltimateCutinHD(ctx, this.atlas, state);
     drawBossIntroLetterboxHD(ctx, state);
     if (state.dialogueQueue.length > 0 && state.mode === 'playing') {
-      this.drawDialogueBoxHD(ctx, state, t);
+      this.drawDialogueBoxHD(ctx, state, t, touchMode);
     }
     if (state.journalOpen && state.mode === 'playing') {
       this.drawJournalOverlayHD(ctx, state);
@@ -201,7 +248,7 @@ export class GameRenderer {
     if (state.homesteadModal !== null && state.mode === 'playing') {
       drawHomesteadModalHD(ctx, this.atlas, state, this.interactiveButtons);
     }
-    this.drawOverlaysHD(ctx, state, t);
+    this.drawOverlaysHD(ctx, state, t, touchMode);
     drawAchievementToastsHD(ctx, state);
   }
 
@@ -234,80 +281,10 @@ export class GameRenderer {
         const right = tx < widthTiles - 1 ? tiles[ty][tx + 1] : TileType.Ground;
         const h = tileHash(tx, ty);
 
-        if (tile === TileType.Ground) {
-          const depthTone = ty >= 18 ? p.dirtDark : p.dirtMid;
-          ctx.fillStyle = depthTone;
-          ctx.fillRect(sx, sy, TILE_SIZE, TILE_SIZE);
-
-          if (h % 3 === 0) {
-            ctx.fillStyle = ty >= 18 ? p.dirtMid : p.dirtLight;
-            ctx.fillRect(sx + 2 + (h % 7), sy + 4 + (h % 5), 5, 3);
-          }
-          if (h % 4 === 1) {
-            ctx.fillStyle = p.dirtDark;
-            ctx.fillRect(sx + 3 + (h % 8), sy + 8 + (h % 4), 5, 3);
-          }
-          if (h % 5 === 2) {
-            ctx.fillStyle = p.pebble;
-            ctx.fillRect(sx + 4 + (h % 7), sy + 7 + (h % 4), 3, 2);
-            ctx.fillStyle = p.dirtOutline;
-            ctx.fillRect(sx + 4 + (h % 7), sy + 9 + (h % 4), 3, 1);
-          }
-
-          if (left === TileType.Air || left === TileType.Water || left === TileType.Lava) {
-            ctx.fillStyle = p.dirtOutline;
-            ctx.fillRect(sx, sy, 1, TILE_SIZE);
-            ctx.fillStyle = p.dirtLight;
-            ctx.fillRect(sx + 1, sy + 5, 1, TILE_SIZE - 5);
-          }
-          if (right === TileType.Air || right === TileType.Water || right === TileType.Lava) {
-            ctx.fillStyle = p.dirtOutline;
-            ctx.fillRect(sx + TILE_SIZE - 1, sy, 1, TILE_SIZE);
-            ctx.fillStyle = p.dirtDark;
-            ctx.fillRect(sx + TILE_SIZE - 2, sy + 5, 1, TILE_SIZE - 5);
-          }
-
-          if (above === TileType.Air || above === TileType.OneWayWood || above === TileType.OneWayMushroom) {
-            ctx.fillStyle = p.dirtOutline;
-            ctx.fillRect(sx, sy, TILE_SIZE, 1);
-            ctx.fillStyle = p.grassTop;
-            ctx.fillRect(sx, sy + 1, TILE_SIZE, 2);
-            ctx.fillStyle = p.grassMid;
-            ctx.fillRect(sx, sy + 3, TILE_SIZE, 2);
-            ctx.fillStyle = p.grassShade;
-            ctx.fillRect(sx, sy + 5, TILE_SIZE, 1);
-            for (let gx = 1; gx < TILE_SIZE - 1; gx += 3) {
-              const hang = ((tx * 7 + gx) % 3) + 1;
-              ctx.fillStyle = gx % 2 === 0 ? p.grassMid : p.grassShade;
-              ctx.fillRect(sx + gx, sy + 5, 2, hang);
-            }
-            if (h % 2 === 0 && state.level.biome !== 'dock') {
-              ctx.fillStyle = p.grassTop;
-              ctx.fillRect(sx + 3 + (h % 9), sy - 1, 1, 2);
-            }
-            if (h % 7 === 0) {
-              ctx.fillStyle = state.level.biome === 'forest' ? '#8bf7ff' : '#fff4a3';
-              ctx.fillRect(sx + 5 + (h % 6), sy - 1, 2, 2);
-            }
-          }
-        } else if (tile === TileType.Brick) {
-          ctx.fillStyle = p.brickDark;
-          ctx.fillRect(sx, sy, TILE_SIZE, TILE_SIZE);
-          ctx.fillStyle = p.brickMid;
-          ctx.fillRect(sx + 1, sy + 1, 6, 6);
-          ctx.fillRect(sx + 8, sy + 1, 7, 6);
-          ctx.fillRect(sx + 1, sy + 8, 9, 7);
-          ctx.fillRect(sx + 11, sy + 8, 4, 7);
-          ctx.fillStyle = p.brickLight;
-          ctx.fillRect(sx + 1, sy + 1, 6, 1);
-          ctx.fillRect(sx + 8, sy + 1, 7, 1);
-          ctx.fillRect(sx + 1, sy + 8, 9, 1);
-          if (above === TileType.Air) {
-            ctx.fillStyle = p.grassTop;
-            ctx.fillRect(sx, sy, TILE_SIZE, 2);
-            ctx.fillStyle = p.grassMid;
-            ctx.fillRect(sx + (h % 5), sy + 2, 6, 2);
-          }
+        if (tile === TileType.Ground || tile === TileType.Brick) {
+          drawTerrainTile(ctx, state.level.biome, p, tile, sx, sy, ty, h,
+            above === TileType.Air || above === TileType.OneWayWood || above === TileType.OneWayMushroom,
+            !isSolidTile(left), !isSolidTile(right), tiles[ty + 1]?.[tx] === TileType.Air);
         } else if (tile === TileType.OneWayWood) {
           ctx.fillStyle = '#3f2010';
           ctx.fillRect(sx, sy, TILE_SIZE, 7);
@@ -346,21 +323,7 @@ export class GameRenderer {
           ctx.fillStyle = '#dfd0f0';
           ctx.fillRect(sx + (isLeftEnd ? 3 : 0), sy + 7, TILE_SIZE - (isLeftEnd ? 3 : 0) - (isRightEnd ? 3 : 0), 2);
         } else if (tile === TileType.Water) {
-          ctx.fillStyle = p.waterDeep;
-          ctx.fillRect(sx, sy, TILE_SIZE, TILE_SIZE);
-          if (above !== TileType.Water) {
-            const waveShift = Math.round(Math.sin(t * 3.8 + tx * 1.1) * 1);
-            ctx.fillStyle = p.waterMid;
-            ctx.fillRect(sx, sy + 2 + waveShift, TILE_SIZE, TILE_SIZE - 2);
-            ctx.fillStyle = p.waterTop;
-            ctx.fillRect(sx, sy + 2 + waveShift, TILE_SIZE, 2);
-            const glintX = Math.floor((t * 16 + tx * 9) % (TILE_SIZE - 4));
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(sx + glintX, sy + 3 + waveShift, 4, 1);
-          } else {
-            ctx.fillStyle = p.waterMid;
-            ctx.fillRect(sx + ((tx * 5) % 8), sy + 4, 5, 1);
-          }
+          drawWaterTile(ctx, p, sx, sy, tx, h, t, above !== TileType.Water, isSolidTile(left), isSolidTile(right));
         } else if (tile === TileType.Lava) {
           // Bubbling incandescent molten lava!
           ctx.fillStyle = '#b52218';
@@ -368,7 +331,7 @@ export class GameRenderer {
           if (above !== TileType.Lava) {
             const wave = Math.round(Math.sin(t * 4.2 + tx * 1.3) * 1);
             ctx.fillStyle = '#ff6b1a';
-            ctx.fillRect(sx, sy + 2 + wave, TILE_SIZE, TILE_SIZE - 2);
+            ctx.fillRect(sx, sy + 2 + wave, TILE_SIZE, TILE_SIZE - 2 - wave);
             ctx.fillStyle = '#ffe566';
             ctx.fillRect(sx, sy + 2 + wave, TILE_SIZE, 2);
             const bubble = Math.sin(t * 5 + tx * 2.7);
@@ -431,22 +394,20 @@ export class GameRenderer {
     for (const mp of state.movingPlatforms) {
       const sx = Math.round(mp.x - camX);
       const sy = Math.round(mp.y - camY);
+      if (mp.style === 'minecart') this.drawMinecartRail(ctx, mp, camX, camY);
       if (sx + mp.w < -20 || sx > WORLD_VIEW_W + 20) continue;
+      if (mp.style === 'minecart') {
+        this.drawMinecart(ctx, mp, sx, sy);
+        continue;
+      }
 
       const topC =
         mp.style === 'obsidian'
           ? '#755e70'
-          : mp.style === 'minecart'
-            ? '#8b95b0'
-            : mp.style === 'raft'
-              ? '#e0a55a'
-              : '#cf8b44';
-      const bodyC =
-        mp.style === 'obsidian'
-          ? '#423040'
-          : mp.style === 'minecart'
-            ? '#525a75'
-            : '#945628';
+          : mp.style === 'raft'
+            ? '#e0a55a'
+            : '#cf8b44';
+      const bodyC = mp.style === 'obsidian' ? '#423040' : '#945628';
       const trimC = mp.style === 'obsidian' ? '#ff7b29' : '#ffe078';
 
       ctx.fillStyle = '#29150c';
@@ -461,6 +422,57 @@ export class GameRenderer {
     }
   }
 
+  private drawMinecartRail(
+    ctx: CanvasRenderingContext2D,
+    cart: MovingPlatform,
+    camX: number,
+    camY: number,
+  ): void {
+    const x0 = cart.startX + cart.w / 2 - camX;
+    const x1 = cart.endX + cart.w / 2 - camX;
+    if (Math.max(x0, x1) < -30 || Math.min(x0, x1) > WORLD_VIEW_W + 30) return;
+    const y0 = cart.startY + cart.h + 7 - camY;
+    const y1 = cart.endY + cart.h + 7 - camY;
+    const stops = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 12));
+    for (let i = 0; i <= stops; i++) {
+      const x = Math.round(x0 + (x1 - x0) * i / stops);
+      const y = Math.round(y0 + (y1 - y0) * i / stops);
+      ctx.fillStyle = '#3a2f46';
+      ctx.fillRect(x - 3, y - 1, 7, 8);
+      ctx.fillStyle = '#765464';
+      ctx.fillRect(x - 2, y + 4, 6, 2);
+    }
+    drawPixelLine(ctx, x0, y0 + 2, x1, y1 + 2, '#44445d', 2);
+    drawPixelLine(ctx, x0, y0, x1, y1, '#8b7e95', 2);
+  }
+
+  private drawMinecart(ctx: CanvasRenderingContext2D, cart: MovingPlatform, x: number, y: number): void {
+    const w = cart.w;
+    const wheelY = y + cart.h + 5;
+    for (const wheelX of [x + 10, x + w - 10]) {
+      ctx.fillStyle = '#201f32';
+      ctx.fillRect(wheelX - 4, wheelY - 3, 8, 7);
+      ctx.fillRect(wheelX - 3, wheelY - 4, 6, 9);
+      ctx.fillStyle = '#9484a6';
+      ctx.fillRect(wheelX - 3, wheelY - 2, 6, 5);
+      const turn = cart.x / 4;
+      ctx.fillStyle = '#ffcc8a';
+      ctx.fillRect(wheelX + Math.round(Math.cos(turn)), wheelY + Math.round(Math.sin(turn)), 2, 2);
+    }
+    ctx.fillStyle = '#27283c';
+    ctx.fillRect(x, y, w, 5);
+    ctx.fillRect(x + 3, y + 4, w - 6, cart.h - 1);
+    ctx.fillStyle = '#aa9bb8';
+    ctx.fillRect(x + 1, y + 1, w - 2, 2);
+    ctx.fillStyle = '#645d83';
+    ctx.fillRect(x + 5, y + 5, w - 10, cart.h - 4);
+    ctx.fillStyle = '#9181a5';
+    ctx.fillRect(x + 5, y + cart.h + 1, w - 10, 2);
+    ctx.fillStyle = '#eebf82';
+    ctx.fillRect(x + 7, y + 6, 2, 2);
+    ctx.fillRect(x + w - 9, y + 6, 2, 2);
+  }
+
   private drawSwitches(
     ctx: CanvasRenderingContext2D,
     state: GameState,
@@ -472,6 +484,7 @@ export class GameRenderer {
       const sy = Math.round(sw.y - camY);
       if (sx < -30 || sx > WORLD_VIEW_W + 30) continue;
 
+      drawContactShadow(ctx, sx + sw.w / 2, sy + sw.h, sw.w + 3);
       ctx.fillStyle = '#3b241c';
       ctx.fillRect(sx, sy + 2, sw.w, 4);
       ctx.fillStyle = sw.pressed ? '#57c94f' : '#e84848';
@@ -583,6 +596,7 @@ export class GameRenderer {
       const sy = Math.round(b.y - camY);
       if (sx < -24 || sx > WORLD_VIEW_W + 24) continue;
 
+      drawContactShadow(ctx, sx + b.w / 2, sy + b.h, b.w + 2);
       if (b.kind === 'crystal') {
         ctx.fillStyle = '#233659';
         ctx.fillRect(sx + 2, sy, 11, 15);
@@ -626,6 +640,7 @@ export class GameRenderer {
       const y = Math.round((cp.tileY + 1) * TILE_SIZE - camY);
       if (x < -40 || x > WORLD_VIEW_W + 40) continue;
 
+      drawContactShadow(ctx, x + 10, y + 1, 25);
       ctx.fillStyle = '#5c534d';
       ctx.fillRect(x - 1, y - 4, 22, 4);
       ctx.fillStyle = '#8f847c';
@@ -641,14 +656,7 @@ export class GameRenderer {
         const f = Math.round(Math.sin(t * 14) * 2);
         const cx = x + 10;
         const cy = y - 12;
-        const cg = ctx.createRadialGradient(cx, cy, 3, cx, cy, 28 + f);
-        cg.addColorStop(0, 'rgba(255, 214, 110, 0.34)');
-        cg.addColorStop(0.6, 'rgba(255, 174, 68, 0.12)');
-        cg.addColorStop(1, 'rgba(255, 140, 48, 0)');
-        ctx.fillStyle = cg;
-        ctx.beginPath();
-        ctx.arc(cx, cy, 28 + f, 0, Math.PI * 2);
-        ctx.fill();
+        drawPixelGlow(ctx, cx, cy, 28 + f, 'honey', 0.34);
         ctx.fillStyle = '#eb5e28';
         ctx.fillRect(x + 4, y - 16 + f, 12, 10 - f);
         ctx.fillStyle = '#ffb703';
@@ -675,6 +683,7 @@ export class GameRenderer {
     const y = Math.round(16 * TILE_SIZE - camY);
     if (x < -60 || x > WORLD_VIEW_W + 60) return;
 
+    drawContactShadow(ctx, x + 9, y + 1, 31);
     ctx.fillStyle = '#3c3038';
     ctx.fillRect(x - 4, y - 46, 26, 46);
     ctx.fillStyle = '#8f7d73';
@@ -717,19 +726,13 @@ export class GameRenderer {
       const sy = Math.round(ped.y - camY);
       if (sx < -30 || sx > WORLD_VIEW_W + 30) continue;
 
-      // Glowing stone pedestal base (silky radial glow!)
+      drawContactShadow(ctx, sx + 8, sy + 17, 18);
       ctx.fillStyle = '#3d3038';
       ctx.fillRect(sx + 1, sy + 10, 14, 6);
       ctx.fillStyle = '#9e8c82';
       ctx.fillRect(sx + 2, sy + 11, 12, 4);
       const pulse = 0.24 + Math.sin(t * 5 + ped.id) * 0.09;
-      const pg = ctx.createRadialGradient(sx + 8, sy + 4, 2, sx + 8, sy + 4, 14);
-      pg.addColorStop(0, `rgba(255, 234, 120, ${pulse})`);
-      pg.addColorStop(1, 'rgba(255, 234, 120, 0)');
-      ctx.fillStyle = pg;
-      ctx.beginPath();
-      ctx.arc(sx + 8, sy + 4, 14, 0, Math.PI * 2);
-      ctx.fill();
+      drawPixelGlow(ctx, sx + 8, sy + 4, 14, 'honey', pulse);
 
       const bob = Math.round(Math.sin(ped.bobPhase) * 2);
       drawBakedSprite(ctx, this.atlas.weapons[ped.weapon], sx + 2, sy - 3 + bob, 1, false);
@@ -747,15 +750,10 @@ export class GameRenderer {
       const sx = Math.round(chest.x - camX);
       const sy = Math.round(chest.y - camY);
       if (sx < -24 || sx > WORLD_VIEW_W + 24) continue;
+      drawContactShadow(ctx, sx + 8, sy + 16, 19);
       if (!chest.opened) {
         const pulse = 0.22 + Math.sin(t * 4.5) * 0.08;
-        const cg = ctx.createRadialGradient(sx + 8, sy + 8, 2, sx + 8, sy + 8, 14);
-        cg.addColorStop(0, `rgba(255, 224, 102, ${pulse})`);
-        cg.addColorStop(1, 'rgba(255, 224, 102, 0)');
-        ctx.fillStyle = cg;
-        ctx.beginPath();
-        ctx.arc(sx + 8, sy + 8, 14, 0, Math.PI * 2);
-        ctx.fill();
+        drawPixelGlow(ctx, sx + 8, sy + 8, 14, 'honey', pulse);
       }
       drawBakedSprite(
         ctx,
@@ -772,13 +770,7 @@ export class GameRenderer {
       const sx = Math.round(totem.x - camX);
       const sy = Math.round(totem.y - camY + Math.sin(totem.bobPhase) * 2);
       if (sx < -24 || sx > WORLD_VIEW_W + 24) continue;
-      const tg = ctx.createRadialGradient(sx + 8, sy + 8, 2, sx + 8, sy + 8, 15);
-      tg.addColorStop(0, 'rgba(255, 234, 110, 0.34)');
-      tg.addColorStop(1, 'rgba(255, 234, 110, 0)');
-      ctx.fillStyle = tg;
-      ctx.beginPath();
-      ctx.arc(sx + 8, sy + 8, 15, 0, Math.PI * 2);
-      ctx.fill();
+      drawPixelGlow(ctx, sx + 8, sy + 8, 15, 'honey', 0.34);
       drawBakedSprite(ctx, this.atlas.totem, sx, sy, 1, false);
     }
   }
@@ -790,11 +782,28 @@ export class GameRenderer {
     camY: number,
     t: number
   ): void {
+    const locked = isStageClueLocked(state);
     for (const clue of state.cluesOnMap) {
       if (clue.collected) continue;
       const sx = Math.round(clue.x - camX);
-      const sy = Math.round(clue.y - camY + Math.sin(clue.bobPhase) * 2.5);
       if (sx < -30 || sx > WORLD_VIEW_W + 30) continue;
+      if (locked) {
+        const y = Math.round(clue.y - camY + 4);
+        drawContactShadow(ctx, sx + 8, y + 12, 18);
+        ctx.fillStyle = '#4a2e25';
+        ctx.fillRect(sx, y + 1, 16, 10);
+        ctx.fillRect(sx + 2, y - 1, 12, 3);
+        ctx.fillStyle = '#8d5334';
+        ctx.fillRect(sx + 1, y + 2, 14, 7);
+        ctx.fillStyle = '#bf8146';
+        ctx.fillRect(sx + 2, y + 1, 12, 3);
+        ctx.fillStyle = '#deb46f';
+        ctx.fillRect(sx + 6, y + 2, 4, 5);
+        ctx.fillStyle = '#764534';
+        ctx.fillRect(sx + 7, y + 4, 2, 2);
+        continue;
+      }
+      const sy = Math.round(clue.y - camY + Math.sin(clue.bobPhase) * 2.5);
 
       const beamAlpha = 0.16 + Math.sin(t * 4) * 0.06;
       ctx.fillStyle = `rgba(255, 236, 138, ${beamAlpha})`;
@@ -820,21 +829,9 @@ export class GameRenderer {
 
       if (m.kind === 'golden' || m.kind === 'glow') {
         const pulse = 0.28 + Math.sin(t * 5 + m.id) * 0.1;
-        const mg = ctx.createRadialGradient(sx + 7, sy + 7, 2, sx + 7, sy + 7, 13);
-        mg.addColorStop(
-          0,
-          m.kind === 'golden'
-            ? `rgba(255, 224, 102, ${pulse})`
-            : `rgba(110, 232, 255, ${pulse})`
-        );
-        mg.addColorStop(1, 'rgba(110, 232, 255, 0)');
-        ctx.fillStyle = mg;
-        ctx.beginPath();
-        ctx.arc(sx + 7, sy + 7, 13, 0, Math.PI * 2);
-        ctx.fill();
+        drawPixelGlow(ctx, sx + 7, sy + 7, 13, m.kind === 'golden' ? 'honey' : 'aqua', pulse);
       }
-      ctx.fillStyle = 'rgba(30, 18, 12, 0.28)';
-      ctx.fillRect(sx + 2, Math.round(m.y - camY) + 12, 10, 3);
+      drawContactShadow(ctx, sx + 7, Math.round(m.y - camY) + 14, 12);
       drawBakedSprite(ctx, this.atlas.mushrooms[m.kind], sx, sy, 1, false);
     }
   }
@@ -851,6 +848,7 @@ export class GameRenderer {
     const sy = Math.round(state.xiaoJingPos.y - camY);
     if (sx < -40 || sx > WORLD_VIEW_W + 40) return;
 
+    drawContactShadow(ctx, sx + 10, sy + 21, 18);
     const waving = Math.floor(t * 4) % 2 === 0;
     const bounce = state.xiaoJingFreed ? Math.round(Math.abs(Math.sin(t * 7)) * 4) : 0;
     drawBakedSprite(
@@ -863,15 +861,21 @@ export class GameRenderer {
     );
 
     if (!state.xiaoJingFreed) {
-      ctx.fillStyle = 'rgba(130, 232, 255, 0.24)';
-      ctx.fillRect(sx - 6, sy - 7, 32, 32);
-      ctx.fillStyle = '#9cf5ff';
-      ctx.fillRect(sx - 5, sy - 7, 30, 1);
-      ctx.fillRect(sx - 5, sy + 24, 30, 1);
-      ctx.fillRect(sx - 6, sy - 6, 1, 30);
-      ctx.fillRect(sx + 25, sy - 6, 1, 30);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(sx - 2, sy - 4, 4, 2);
+      const ready = state.xiaoJingRescueReady;
+      ctx.fillStyle = ready ? 'rgba(170, 254, 203, 0.23)' : 'rgba(130, 232, 255, 0.24)';
+      ctx.fillRect(sx - 5, sy - 5, 31, 28);
+      ctx.fillRect(sx - 1, sy - 9, 23, 36);
+      ctx.fillStyle = ready ? '#c0fadd' : '#9cf5ff';
+      ctx.fillRect(sx - 1, sy - 9, 23, 1);
+      ctx.fillRect(sx - 1, sy + 26, 23, 1);
+      ctx.fillRect(sx - 5, sy - 4, 1, 26);
+      ctx.fillRect(sx + 25, sy - 4, 1, 26);
+      ctx.fillRect(sx - 3, sy - 7, 3, 2);
+      ctx.fillRect(sx + 21, sy - 7, 3, 2);
+      ctx.fillRect(sx - 3, sy + 23, 3, 2);
+      ctx.fillRect(sx + 21, sy + 23, 3, 2);
+      ctx.fillStyle = '#f6fffb';
+      ctx.fillRect(sx + 2, sy - 5 + Math.round(Math.sin(t * 5)), 5, 2);
     }
   }
 
@@ -881,17 +885,97 @@ export class GameRenderer {
     camX: number,
     camY: number
   ): void {
-    ctx.fillStyle = 'rgba(26, 16, 12, 0.28)';
-    if (state.player.onGround) {
-      ctx.fillRect(Math.round(state.player.x - camX), Math.round(state.player.y + state.player.h - camY - 1), state.player.w, 3);
+    this.drawBodyShadow(ctx, state, state.player, camX, camY);
+    this.drawBodyShadow(ctx, state, state.cat, camX, camY);
+    for (const enemy of state.enemies) {
+      if (enemy.alive) this.drawBodyShadow(ctx, state, enemy, camX, camY);
     }
-    if (state.cat.onGround) {
-      ctx.fillRect(Math.round(state.cat.x - camX + 1), Math.round(state.cat.y + state.cat.h - camY - 1), state.cat.w - 2, 3);
+  }
+
+  private drawBodyShadow(
+    ctx: CanvasRenderingContext2D,
+    state: GameState,
+    body: { x: number; y: number; w: number; h: number; onGround: boolean },
+    camX: number,
+    camY: number
+  ): void {
+    const center = body.x + body.w / 2;
+    const feet = body.y + body.h;
+    const sx = center - camX;
+    const sy = feet - camY;
+    if (sx < -36 || sx > WORLD_VIEW_W + 36 || sy < -62 || sy > WORLD_VIEW_H + 4) return;
+    if (body.onGround) {
+      drawContactShadow(ctx, sx, sy + 1, body.w + 4);
+      return;
     }
-    for (const e of state.enemies) {
-      if (!e.alive || !e.onGround) continue;
-      ctx.fillRect(Math.round(e.x - camX + 2), Math.round(e.y + e.h - camY - 1), e.w - 4, 3);
+
+    const tileX = Math.floor(center / TILE_SIZE);
+    if (tileX < 0 || tileX >= state.level.widthTiles) return;
+    let floor = feet + 52;
+    for (let ty = Math.ceil((feet - 1) / TILE_SIZE); ty * TILE_SIZE < floor; ty++) {
+      const tile = getTileAt(state.tiles, tileX, ty);
+      if (isSolidTile(tile) || isOneWayTile(tile)) {
+        floor = ty * TILE_SIZE;
+        break;
+      }
     }
+    for (const platform of state.movingPlatforms) {
+      if (center >= platform.x && center < platform.x + platform.w && platform.y >= feet && platform.y < floor) {
+        floor = platform.y;
+      }
+    }
+    const lift = Math.max(0, floor - feet);
+    if (lift < 52) drawContactShadow(ctx, sx, floor - camY + 1, body.w + 4, lift);
+  }
+
+  private trackPlayerFootfall(state: GameState): void {
+    const p = state.player;
+    const last = this.footfall;
+    const t = state.elapsedTime;
+    const samePlayer = this.trackedPlayer === p;
+    if (!samePlayer || t < last.time) {
+      this.trackedPlayer = p;
+      last.burstTime = -Infinity;
+    } else if (t > last.time && state.mode === 'playing' && Math.abs(p.x - last.x) < 22 && Math.abs(p.y - last.y) < 22) {
+      const landed = p.onGround && !last.grounded && last.vy > 74;
+      const jumped = !p.onGround && last.grounded && p.vy < -72;
+      if (landed || jumped) {
+        last.burstTime = t;
+        last.landed = landed;
+        last.burstX = (landed ? p.x : last.x) + p.w / 2;
+        last.burstY = (landed ? p.y : last.y) + p.h - 1;
+        last.strength = landed ? Math.min(1, last.vy / 290) : 0.48;
+      }
+    }
+    last.time = t;
+    last.x = p.x;
+    last.y = p.y;
+    last.vy = p.vy;
+    last.grounded = p.onGround;
+  }
+
+  private drawFootfall(
+    ctx: CanvasRenderingContext2D, state: GameState, camX: number, camY: number
+  ): void {
+    const puff = this.footfall;
+    const age = (state.elapsedTime - puff.burstTime) / (puff.landed ? 0.30 : 0.21);
+    if (age < 0 || age >= 1) return;
+    const dust = BIOME_ATMOSPHERE[state.level.biome].dust;
+    const count = puff.landed ? 6 : 4;
+    for (let i = 0; i < count; i++) {
+      const side = i % 2 === 0 ? 1 : -1;
+      const row = Math.floor(i / 2);
+      const x = Math.round(puff.burstX - camX + side * (3 + row * 2 + age * (6 + row * 4) * puff.strength));
+      const y = Math.round(puff.burstY - camY - age * (4 + row * 3) - row);
+      const size = 2 + row % 2 + (age < 0.28 ? 1 : 0);
+      ctx.globalAlpha = (1 - age) * 0.77;
+      ctx.fillStyle = dust;
+      ctx.fillRect(x - 1, y, size + 1, size - 1);
+      ctx.fillRect(x, y - 1, size - 1, size + 1);
+      ctx.fillStyle = '#fff1d4';
+      ctx.fillRect(x, y - 1, size - 1, 1);
+    }
+    ctx.globalAlpha = 1;
   }
 
   private drawCatJett(
@@ -936,7 +1020,9 @@ export class GameRenderer {
     }
 
     const catDrawX = Math.round(cat.x - camX - 4);
-    const catDrawY = Math.round(cat.y - camY - 1);
+    const trot = cat.onGround && cat.hugTimer <= 0 && Math.abs(cat.vx) > 28
+      ? Math.abs(Math.round(Math.sin(cat.animTime * 19))) : 0;
+    const catDrawY = Math.round(cat.y - camY - 1) - trot;
     drawBakedSprite(ctx, spr, catDrawX, catDrawY, cat.facing, false);
     drawJettCostumeOverlay(ctx, cat.costume, catDrawX, catDrawY, cat, t);
 
@@ -1016,17 +1102,15 @@ export class GameRenderer {
     const p = state.player;
     const weapon = getActiveWeapon(p);
 
-    // Dash wind afterimages!
     for (const img of p.dashAfterimages) {
-      ctx.globalAlpha = (img.life / img.maxLife) * 0.48;
-      drawBakedSprite(
-        ctx,
-        this.atlas.dandan.jump,
-        Math.round(img.x - camX + (img.facing > 0 ? -4 : -6)),
-        Math.round(img.y - camY - 1),
-        img.facing,
-        true
-      );
+      const life = img.life / img.maxLife;
+      const x = Math.round(img.x - camX + (img.facing > 0 ? -4 : -6));
+      const y = Math.round(img.y - camY - 1);
+      ctx.globalAlpha = life * 0.33;
+      drawBakedSprite(ctx, this.atlas.dandan.dash, x, y, img.facing);
+      ctx.fillStyle = '#9ef4ef';
+      const tail = 5 + Math.round(life * 12);
+      ctx.fillRect(img.facing > 0 ? x - tail + 4 : x + 19, y + 12, tail, 1);
     }
     ctx.globalAlpha = 1;
 
@@ -1039,7 +1123,7 @@ export class GameRenderer {
     } else if (p.attackTimer > 0 && (weapon === 'sword' || weapon === 'hammer')) {
       const progress = (ATTACK_DURATION - p.attackTimer) / ATTACK_DURATION;
       spr = progress < 0.55 ? this.atlas.dandan.attack[0] : this.atlas.dandan.attack[1];
-    } else if (!p.onGround) {
+    } else if (!p.onGround || p.dashTimer > 0) {
       spr = this.atlas.dandan.jump;
     } else if (Math.abs(p.vx) > 10) {
       spr = this.atlas.dandan.run[Math.floor(p.animTime * 10) % 4];
@@ -1047,6 +1131,11 @@ export class GameRenderer {
 
     const offsetX = p.facing > 0 ? -4 : -6;
     const drawX = Math.round(p.x - camX + offsetX);
+    const landingAge = state.elapsedTime - this.footfall.burstTime;
+    const landing = p.onGround && this.footfall.landed && landingAge < 0.16 && p.dashTimer <= 0;
+    const squash = landing ? Math.round((1 - landingAge / 0.16) * this.footfall.strength * 3) : 0;
+    const stretch = !p.onGround && p.dashTimer <= 0 && Math.abs(p.vy) > 155 ? 1 : 0;
+    const dash = p.dashTimer > 0 ? 2 : 0;
     const drawY = Math.round(p.y - camY - 1);
 
     // Human-Cat Ultimate Cyclone Aura!
@@ -1084,13 +1173,14 @@ export class GameRenderer {
       drawBakedSprite(ctx, spr, -11, -18, p.facing, p.hurtTimer > 0.16);
       ctx.restore();
     } else {
-      drawBakedSprite(ctx, spr, drawX, drawY, p.facing, p.hurtTimer > 0.16);
+      drawBakedSprite(ctx, spr, drawX - squash - dash, drawY + squash + dash - stretch,
+        p.facing, p.hurtTimer > 0.16, spr.width + 2 * (squash + dash), spr.height - squash - dash + stretch);
     }
     if (isInvulnBlink) ctx.globalAlpha = 1;
 
     if (weapon !== 'sword' && p.hugTimer <= 0) {
       const wx = p.facing > 0 ? drawX + 15 : drawX - 3;
-      drawBakedSprite(ctx, this.atlas.weapons[weapon], wx, drawY + 7, p.facing, false);
+      drawBakedSprite(ctx, this.atlas.weapons[weapon], wx + dash * p.facing, drawY + 7 + squash, p.facing, false);
     }
   }
 
@@ -1105,7 +1195,7 @@ export class GameRenderer {
       if (!e.alive) continue;
       const sx = Math.round(e.x - camX);
       const sy = Math.round(e.y - camY);
-      if (sx < -64 || sx > WORLD_VIEW_W + 64) continue;
+      if (sx < -64 || sx > WORLD_VIEW_W + 64 || sy < -64 || sy > WORLD_VIEW_H + 30) continue;
       this.drawSingleEnemy(ctx, e, sx, sy, e.hitFlashTimer > 0, t);
     }
   }
@@ -1118,13 +1208,12 @@ export class GameRenderer {
     flash: boolean,
     t: number
   ): void {
-    // Elite subtle golden outline glow
     if (e.isElite && !flash) {
-      ctx.fillStyle = 'rgba(255, 218, 84, 0.22)';
-      ctx.fillRect(sx - 2, sy - 2, e.w + 4, e.h + 4);
+      drawPixelGlow(ctx, sx + e.w / 2, sy + e.h / 2, Math.max(e.w, e.h) * 0.8, 'honey', 0.36);
     }
 
-    const sqY = e.squashTimer > 0 ? 2 : 0;
+    const sqY = e.squashTimer > 0 ? 2 : e.onGround && Math.abs(e.vx) > 25
+      ? -Math.abs(Math.round(Math.sin(e.animTime * 13))) : 0;
 
     switch (e.kind) {
       case 'slime_green':
@@ -1156,7 +1245,9 @@ export class GameRenderer {
         break;
       }
       case 'rock_golem': {
-        drawBakedSprite(ctx, this.atlas.enemies.rock_golem, sx + 1, sy + 6 + sqY, e.facing, flash);
+        const bodyY = sy + 6 + sqY + (e.state === 'staggered' ? 2 : 0);
+        drawBakedSprite(ctx, this.atlas.enemies.rock_golem, sx + 1, bodyY, e.facing, flash);
+        drawGolemCore(ctx, e, sx + 1, bodyY, t);
         break;
       }
       case 'boss_scarecrow':
@@ -1171,15 +1262,23 @@ export class GameRenderer {
           const spr = e.state === 'telegraph' ? this.atlas.enemies.boss1.squish : this.atlas.enemies.boss1.idle;
           drawBakedSprite(ctx, spr, sx, sy + 8, e.facing, flash);
         } else if (e.phase === 2) {
-          ctx.fillStyle = 'rgba(180, 96, 255, 0.22)';
-          ctx.fillRect(sx - 5, sy + 2, 50, 34);
+          drawPixelGlow(ctx, sx + e.w / 2, sy + 23, 28, 'violet', 0.42);
           const spr = e.state === 'telegraph' ? this.atlas.enemies.boss2.squish : this.atlas.enemies.boss2.idle;
           drawBakedSprite(ctx, spr, sx, sy + 8, e.facing, flash);
         } else {
           const pulse = 0.25 + Math.sin(t * 7) * 0.1;
-          ctx.fillStyle = `rgba(255, 224, 102, ${pulse})`;
-          ctx.fillRect(sx - 6, sy, 52, 36);
-          drawBakedSprite(ctx, this.atlas.enemies.boss3.float, sx, sy + 6, e.facing, flash);
+          drawPixelGlow(ctx, sx + e.w / 2, sy + 21, 31, 'honey', pulse + 0.14);
+          const hover = e.state === 'hover_cast' ? Math.round(Math.sin(t * 8) * 2) : 0;
+          drawBakedSprite(ctx, this.atlas.enemies.boss3.float, sx, sy + 6 + hover, e.facing, flash);
+          if (e.state === 'recover' && e.finalAttack?.kind === 'dive') {
+            const flicker = Math.round(Math.abs(Math.sin(t * 8)) * 3);
+            ctx.fillStyle = '#ffe39e';
+            ctx.fillRect(sx - 1, sy + 23 + flicker, 5, 2);
+            ctx.fillRect(sx + e.w - 4, sy + 22 - flicker, 5, 2);
+            ctx.fillStyle = '#fff6cf';
+            ctx.fillRect(sx + Math.round(e.w / 2), sy + 14, 3, 7);
+            ctx.fillRect(sx + Math.round(e.w / 2) - 2, sy + 16, 7, 3);
+          }
         }
         break;
       }
@@ -1198,14 +1297,14 @@ export class GameRenderer {
 
     // HP Bar over normal enemies (all 6 stage bosses use the grand top Boss Bar!)
     if (!isBossKind(e.kind) && e.hp < e.maxHp) {
-      const bw = e.kind === 'rock_golem' ? 30 : 16;
+      const bw = 16;
       const bx = sx + Math.floor((e.w - bw) / 2);
       const by = sy - 5;
       ctx.fillStyle = '#331a12';
       ctx.fillRect(bx - 1, by - 1, bw + 2, 4);
       ctx.fillStyle = '#703429';
       ctx.fillRect(bx, by, bw, 2);
-      ctx.fillStyle = e.kind === 'rock_golem' ? '#6ceeff' : '#f0544f';
+      ctx.fillStyle = '#f0544f';
       ctx.fillRect(bx, by, Math.max(1, Math.round((e.hp / e.maxHp) * bw)), 2);
     }
   }
@@ -1221,6 +1320,28 @@ export class GameRenderer {
       const px = Math.round(proj.x - camX);
       const py = Math.round(proj.y - camY);
       const r = proj.radius;
+      const margin = r + 36;
+      if (px < -margin || px > WORLD_VIEW_W + margin || py < -margin || py > WORLD_VIEW_H + margin) continue;
+
+      const speed = Math.hypot(proj.vx, proj.vy);
+      if (speed > 32) {
+        const length = Math.min(17, speed * 0.055, (proj.maxLife - proj.life) * speed);
+        const dx = proj.vx / speed * length;
+        const dy = proj.vy / speed * length;
+        ctx.fillStyle = proj.color;
+        for (let i = 3; i >= 1; i--) {
+          const size = i === 1 ? 2 : 1;
+          ctx.globalAlpha = 0.46 - i * 0.1;
+          ctx.fillRect(px - Math.round(dx * i / 3), py - Math.round(dy * i / 3), size + 1, size);
+        }
+        ctx.globalAlpha = 1;
+      }
+      if (proj.kind === 'magma_ball' || proj.kind === 'star' || proj.kind === 'boss_star' ||
+          proj.kind === 'cat_meteor' || proj.kind === 'spore_current' || proj.deflected) {
+        const tone = proj.deflected || proj.kind === 'star' ? 'honey'
+          : proj.kind === 'magma_ball' ? 'ember' : proj.kind === 'boss_star' ? 'violet' : 'aqua';
+        drawPixelGlow(ctx, px, py, r + 8, tone, 0.40);
+      }
 
       if (proj.kind === 'boomerang') {
         ctx.save();
@@ -1255,16 +1376,52 @@ export class GameRenderer {
         ctx.fillRect(px - 2, py - 2, 2, 2);
         ctx.fillRect(px + 1, py - 2, 2, 2);
       } else if (proj.kind === 'sea_wave') {
-        ctx.fillStyle = '#38a3e8';
-        ctx.fillRect(px - 6, py - 7, 12, 12);
-        ctx.fillStyle = '#c9f8ff';
-        ctx.fillRect(px - 5, py - 8, 10, 3);
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.scale(proj.vx < 0 ? -1 : 1, 1);
+        ctx.fillStyle = proj.deflected ? '#ac632c' : '#22668d';
+        ctx.fillRect(-11, 5, 22, 5);
+        ctx.fillRect(-7, 1, 17, 6);
+        ctx.fillStyle = proj.deflected ? '#ffb84f' : '#35add4';
+        ctx.fillRect(-8, 3, 18, 5);
+        ctx.fillRect(-4, -4, 13, 8);
+        ctx.fillRect(0, -7, 9, 4);
+        ctx.fillStyle = proj.deflected ? '#fff1b3' : '#d3fbff';
+        ctx.fillRect(-1, -7, 9, 2);
+        ctx.fillRect(7, -5, 3, 4);
+        ctx.fillRect(6, 2, 4, 2);
+        ctx.fillRect(-10, 1, 3, 2);
+        ctx.restore();
+      } else if (proj.kind === 'spore_current') {
+        const facing = proj.vx > 0 ? 1 : -1;
+        const flicker = Math.sin(t * 16 + proj.id) * 3;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.scale(facing, 1);
+        ctx.globalAlpha = 0.4;
+        ctx.fillStyle = proj.color;
+        ctx.fillRect(-r - 4, -r + 4, r + 14, 2 * r - 8);
+        ctx.globalAlpha = 0.86;
+        ctx.fillRect(-r + 2, -r + 1, 2 * r - 6, 2 * r - 2);
+        ctx.fillRect(r - 4, -r + 5, 4, 2 * r - 10);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = '#e9ffe6';
+        ctx.fillRect(r - 5, -r + 4, 3, 6);
+        ctx.fillRect(r - 2, -2, 2, 4);
+        ctx.fillRect(-r - 7, Math.round(flicker) - 5, 4, 2);
+        ctx.fillRect(-r - 2, Math.round(-flicker) + 5, 3, 2);
+        ctx.restore();
+      } else if (proj.kind === 'boulder') {
+        drawCrystalRoller(ctx, px, py, r, proj.x / r, proj.deflected);
       } else if (proj.kind === 'stalactite') {
         ctx.fillStyle = '#2d4670';
-        ctx.fillRect(px - 4, py - 7, 8, 12);
+        ctx.fillRect(px - r + 1, py - r, 2 * r - 2, r);
+        ctx.fillRect(px - r + 3, py - 1, 2 * r - 6, r - 1);
         ctx.fillStyle = '#8ef5ff';
-        ctx.fillRect(px - 3, py - 6, 6, 9);
-        ctx.fillRect(px - 1, py + 3, 2, 4);
+        ctx.fillRect(px - r + 3, py - r + 1, 2 * r - 6, r - 1);
+        ctx.fillRect(px - 2, py, 4, r - 1);
+        ctx.fillStyle = '#d5fffc';
+        ctx.fillRect(px - 1, py - r + 2, 2, r + 3);
       } else if (proj.kind === 'magma_ball') {
         ctx.fillStyle = 'rgba(255, 107, 26, 0.4)';
         ctx.fillRect(px - 7, py - 7, 14, 14);
@@ -1332,22 +1489,19 @@ export class GameRenderer {
         drawPixelLine(ctx, sx - 4, sy + 6, sx + 4, sy + 6, '#ffffff', 3);
         drawPixelLine(ctx, sx + 4, sy + 6, sx + 12, sy - 2, '#7ef2ff', 3);
       } else {
-        const scale = sl.isFinisher || sl.isHammer ? 1.45 : 1.0;
-        const outerColor = sl.isHammer ? '#ff9c3b' : sl.isFinisher ? '#ffcf33' : '#f4c96b';
-        const innerColor = sl.isFinisher ? '#ffffff' : '#fffbe6';
-        const pts = [
-          { dx: -2, dy: -11 },
-          { dx: 6, dy: -9 },
-          { dx: 11, dy: -4 },
-          { dx: 12, dy: 2 },
-          { dx: 8, dy: 8 },
-          { dx: 1, dy: 11 },
-        ];
-        for (let i = 0; i < pts.length - 1; i++) {
-          const a = pts[i];
-          const b = pts[i + 1];
-          drawPixelLine(ctx, sx + a.dx * scale * dir, sy + a.dy * scale, sx + b.dx * scale * dir, sy + b.dy * scale, outerColor, sl.isFinisher ? 4 : 3);
-          drawPixelLine(ctx, sx + (a.dx + 1) * scale * dir, sy + a.dy * scale, sx + (b.dx + 1) * scale * dir, sy + b.dy * scale, innerColor, 2);
+        const spr = sl.isHammer ? this.atlas.slash.hammer
+          : sl.isFinisher ? this.atlas.slash.finisher : this.atlas.slash.sword;
+        const heavy = sl.isHammer || sl.isFinisher;
+        const width = heavy ? 31 : 24;
+        const height = heavy ? 29 : 22;
+        const x = dir > 0 ? sx - 6 : sx - width + 6;
+        drawBakedSprite(ctx, spr, x, sy - Math.round(height / 2), dir, false, width, height);
+        if (ratio > 0.5) {
+          const sparkX = sx + dir * (heavy ? 22 : 16);
+          const sparkY = sy - 5 + Math.round(8 * (1 - ratio));
+          ctx.fillStyle = '#fff0bc';
+          ctx.fillRect(sparkX - 2, sparkY, 5, 1);
+          ctx.fillRect(sparkX, sparkY - 2, 1, 5);
         }
       }
       ctx.globalAlpha = 1;
@@ -1356,37 +1510,22 @@ export class GameRenderer {
 
   private drawParticles(ctx: CanvasRenderingContext2D, state: GameState, camX: number, camY: number): void {
     for (const pt of state.particles) {
-      ctx.globalAlpha = Math.max(0, Math.min(1, pt.life / pt.maxLife));
+      const x = Math.round(pt.x - camX);
+      const y = Math.round(pt.y - camY);
+      if (x < -12 || x > WORLD_VIEW_W + 12 || y < -12 || y > WORLD_VIEW_H + 12) continue;
+      const life = Math.max(0, Math.min(1, pt.life / pt.maxLife));
+      ctx.globalAlpha = life;
       ctx.fillStyle = pt.color;
-      ctx.fillRect(Math.round(pt.x - camX), Math.round(pt.y - camY), pt.size, pt.size);
-    }
-    ctx.globalAlpha = 1;
-  }
-
-  private drawAmbientMotes(
-    ctx: CanvasRenderingContext2D,
-    state: GameState,
-    p: BiomePalette,
-    camX: number,
-    t: number
-  ): void {
-    const count = state.level.biome === 'forest' || state.level.biome === 'volcano' ? 24 : 16;
-    for (let i = 0; i < count; i++) {
-      const speedX = state.level.biome === 'ruins' ? -14 : 7;
-      const mx = ((((i * 49 + t * speedX - camX * 0.7) % WORLD_VIEW_W) + WORLD_VIEW_W) % WORLD_VIEW_W);
-      const driftY = state.level.biome === 'volcano' ? -t * 16 : state.level.biome === 'ruins' ? t * 10 : 0;
-      const my = ((((i * 37 + Math.sin(t * 1.4 + i) * 14 + driftY) % (WORLD_VIEW_H - 30)) + (WORLD_VIEW_H - 30)) % (WORLD_VIEW_H - 30)) + 20;
-      const color = p.moteColors[i % p.moteColors.length];
-      ctx.fillStyle = color;
-      if (state.level.biome === 'forest' || state.level.biome === 'mine') {
-        const pulse = 0.4 + 0.55 * Math.sin(t * 3.5 + i * 2.1);
-        ctx.globalAlpha = pulse * 0.35;
-        ctx.fillRect(Math.round(mx) - 2, Math.round(my) - 2, 5, 5);
-        ctx.globalAlpha = pulse;
-        ctx.fillRect(Math.round(mx), Math.round(my), 2, 2);
-      } else {
-        ctx.globalAlpha = 0.72;
-        ctx.fillRect(Math.round(mx), Math.round(my), 2, 2);
+      ctx.fillRect(x, y, pt.size, pt.size);
+      if (pt.glow && life > 0.36) {
+        const length = pt.size + (life > 0.72 ? 3 : 1);
+        const cx = x + Math.floor(pt.size / 2);
+        const cy = y + Math.floor(pt.size / 2);
+        ctx.globalAlpha = life * 0.66;
+        ctx.fillRect(cx - Math.floor(length / 2), cy, length, 1);
+        ctx.fillRect(cx, cy - Math.floor(length / 2), 1, length);
+        ctx.fillStyle = '#fff5dc';
+        ctx.fillRect(cx, cy, 1, 1);
       }
     }
     ctx.globalAlpha = 1;
@@ -1403,20 +1542,16 @@ export class GameRenderer {
     ctx.fillStyle = p.ambientTint;
     ctx.fillRect(0, 0, WORLD_VIEW_W, WORLD_VIEW_H);
     for (const prop of state.level.props) {
-      if (prop.kind !== 'lantern' && prop.kind !== 'campfire') continue;
-      const lx = Math.round(prop.x - camX + (prop.kind === 'lantern' ? 13 : 10));
-      const ly = Math.round(prop.y - camY - (prop.kind === 'lantern' ? 22 : 10));
+      const fireflyLamp = prop.kind === 'firefly_lantern';
+      const vent = prop.kind === 'vent_grate';
+      const soup = prop.kind === 'soup_pot';
+      if (!fireflyLamp && !vent && !soup && prop.kind !== 'lantern' && prop.kind !== 'campfire') continue;
+      const lx = Math.round(prop.x - camX + (vent ? 24 : soup ? 12 : prop.kind === 'lantern' ? 13 : 10));
+      const ly = Math.round(prop.y - camY - (fireflyLamp ? 14 : prop.kind === 'lantern' ? 22 : 10));
       if (lx < -40 || lx > WORLD_VIEW_W + 40) continue;
-      const pulse = Math.sin(t * 6 + prop.x) * 2;
-      const r1 = Math.round(24 + pulse);
-      const grad = ctx.createRadialGradient(lx, ly, 2, lx, ly, r1);
-      grad.addColorStop(0, 'rgba(255, 232, 148, 0.26)');
-      grad.addColorStop(0.55, 'rgba(255, 204, 102, 0.1)');
-      grad.addColorStop(1, 'rgba(255, 188, 82, 0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(lx, ly, r1, 0, Math.PI * 2);
-      ctx.fill();
+      if (ly < -35 || ly > WORLD_VIEW_H + 35) continue;
+      const pulse = Math.sin(t * 6 + prop.x);
+      drawPixelGlow(ctx, lx, ly, 25 + pulse * 2, fireflyLamp ? 'mint' : vent ? 'ember' : 'honey', 0.25 + pulse * 0.04);
     }
   }
 
@@ -1433,12 +1568,29 @@ export class GameRenderer {
     state: GameState,
     camX: number,
     camY: number,
-    t: number
+    t: number,
+    touchMode: boolean
   ): void {
     const p = state.player;
 
+    if (state.mode === 'playing' && state.dialogueQueue.length === 0) {
+      const mailbox = state.level.props.find((prop) => prop.kind === 'mailbox');
+      if (mailbox && Math.abs(mailbox.x - p.x) < 112) {
+        const point = this.toScreen(mailbox.x + 8, mailbox.y - 26, camX, camY);
+        const near = Boolean(findNearbyMailbox(state));
+        drawEnvelope(ctx, point.x - 13, Math.round(point.y - 29 + Math.sin(t * 4) * 4), 2);
+        if (near) {
+          const x = Math.max(102, Math.min(HD_WIDTH - 102, point.x));
+          drawStardewPanel(ctx, x - 93, point.y - 68, 186, 33, '#fff4d8');
+          drawPixelText(ctx, touchMode ? '按「抱/交」读信' : '按 F 读信', x, point.y - 60, UI_COLORS.inkDark, 16, 'center', '');
+        }
+      }
+    }
+
+    this.drawBossPromptHD(ctx, state, camX, camY, touchMode);
+
     // 0. Walkable Homestead Station Prompts & Xiao Jing Live Chatter Bubble!
-    if (state.isHomestead && state.homesteadModal === null) {
+    if (state.isHomestead && state.homesteadModal === null && state.dialogueQueue.length === 0) {
       const nearby = findNearbyHomesteadStation(state);
       for (const st of state.homesteadStations) {
         const pos = this.toScreen(st.tileX * TILE_SIZE + 16, st.tileY * TILE_SIZE - 26, camX, camY);
@@ -1469,14 +1621,18 @@ export class GameRenderer {
     }
 
     // 1. Jett's Subtle Diegetic Coaching Speech Balloon (Level 1!)
-    if (state.cat.speechText && state.mode === 'playing') {
+    if (state.cat.speechText && state.mode === 'playing' && !state.bossTriggered &&
+      state.dialogueQueue.length === 0 && !findNearbyMailbox(state)) {
       const pos = this.toScreen(state.cat.x + state.cat.w * 0.5, state.cat.y - 10, camX, camY);
-      const text = state.cat.speechText;
-      const boxW = Math.min(420, Math.max(190, text.length * 14 + 28));
+      const rows = wrapChineseText(`Jett: ${state.cat.speechText}`, 26);
+      const boxW = Math.max(190, Math.max(...rows.map((row) => row.length)) * 14 + 28);
+      const boxH = 24 + 19 * rows.length;
       const bx = Math.max(18, Math.min(HD_WIDTH - boxW - 18, Math.round(pos.x - boxW / 2)));
-      const by = Math.max(132, Math.round(pos.y - 54));
-      drawStardewPanel(ctx, bx, by, boxW, 42, '#fff7de');
-      drawPixelText(ctx, `Jett: ${text}`, bx + boxW / 2, by + 13, UI_COLORS.inkDark, 14, 'center', '');
+      const by = Math.max(132, Math.round(pos.y - boxH - 12));
+      drawStardewPanel(ctx, bx, by, boxW, boxH, '#fff7de');
+      rows.forEach((row, i) =>
+        drawPixelText(ctx, row, bx + boxW / 2, by + 11 + i * 19, UI_COLORS.inkDark, 14, 'center', '')
+      );
     }
 
     // 2. Mario Warp Pipe hint when near
@@ -1485,7 +1641,7 @@ export class GameRenderer {
         const pos = this.toScreen(pipe.x + pipe.w * 0.5, pipe.y - 14, camX, camY);
         drawPixelText(
           ctx,
-          `按 [S] 钻入 → ${pipe.label ?? '秘室'}`,
+          `按 ${touchMode ? '「管道」' : '[S]'} 钻入 → ${pipe.label ?? '秘室'}`,
           pos.x,
           pos.y - 18,
           '#b8ffa6',
@@ -1507,22 +1663,29 @@ export class GameRenderer {
         drawStardewPanel(ctx, cx, cy, cardW, 66, '#fff4cf');
         drawPixelText(ctx, `✦ ${info.name} [${info.tag}]`, cx + cardW / 2, cy + 9, '#8c3114', 14, 'center', '');
         drawPixelText(ctx, info.desc, cx + cardW / 2, cy + 28, UI_COLORS.inkDark, 11, 'center', '');
-        const actionText = p.weapons[1] === null ? '走近自动装入副手!' : '按 [F] 替换当前手持武器';
+        const interact = touchMode ? '点「抱/交」' : '按 F';
+        const actionText = p.weapons.includes(ped.weapon)
+          ? `${interact}切到这把武器` : p.weapons[1] === null
+            ? '走近自动装入副手' : `${interact}替换当前第 ${p.activeSlot + 1} 槽`;
         drawPixelText(ctx, actionText, cx + cardW / 2, cy + 45, '#2d7a22', 12, 'center', '');
       }
     }
 
     // 4. Clue Name Badges & Xiao Jing Label
+    const clueLocked = isStageClueLocked(state);
     for (const clue of state.cluesOnMap) {
       if (clue.collected) continue;
       const pos = this.toScreen(clue.x + 8, clue.y - 12, camX, camY);
       if (pos.x < -80 || pos.x > HD_WIDTH + 80) continue;
-      drawPixelText(ctx, `★ ${clue.name}`, pos.x, pos.y - 16, '#fff29c', 15, 'center');
+      drawPixelText(
+        ctx, clueLocked ? '击败守护者后开启' : `★ ${clue.name}`, pos.x, pos.y - 16,
+        clueLocked ? '#ffddc3' : '#fff29c', 15, 'center'
+      );
     }
 
     for (const cp of state.checkpoints) {
       const dist = Math.abs(p.x - cp.tileX * TILE_SIZE);
-      if (dist < 62) {
+      if (dist < 62 && !state.bossTriggered) {
         const pos = this.toScreen(cp.tileX * TILE_SIZE + 10, cp.tileY * TILE_SIZE - 16, camX, camY);
         drawPixelText(
           ctx,
@@ -1544,7 +1707,7 @@ export class GameRenderer {
         drawPixelText(
           ctx,
           ready
-            ? '按 [F] 提交全部 6 件线索 · 解除王座封印!'
+            ? touchMode ? '点「抱/交」解除王座封印' : '按 F 提交线索 · 解除王座封印'
             : `六星封印石碑：需集齐小井线索 (${p.clues.length}/${ALL_CLUE_IDS.length})`,
           pos.x,
           pos.y + Math.sin(t * 4) * 4,
@@ -1555,20 +1718,145 @@ export class GameRenderer {
       }
     }
 
-    if (state.xiaoJingPos) {
-      const pos = this.toScreen(state.xiaoJingPos.x + 10, state.xiaoJingPos.y - 12, camX, camY);
-      if (pos.x > -40 && pos.x < HD_WIDTH + 40) {
-        drawPixelText(
-          ctx,
-          state.xiaoJingFreed ? '♥ 小井 ♥' : '小井 (求救中!)',
-          pos.x,
-          pos.y - 16,
-          state.xiaoJingFreed ? '#ff9ec4' : '#a8f7ff',
-          15,
-          'center'
-        );
+    this.drawXiaoJingPromptHD(ctx, state, camX, camY, touchMode);
+  }
+
+  private drawXiaoJingPromptHD(
+    ctx: CanvasRenderingContext2D,
+    state: GameState,
+    camX: number,
+    camY: number,
+    touchMode: boolean,
+  ): void {
+    if (!state.xiaoJingPos || state.dialogueQueue.length > 0) return;
+    const pos = this.toScreen(state.xiaoJingPos.x + 10, state.xiaoJingPos.y - 12, camX, camY);
+    const rescuePending = state.mode === 'playing' && state.xiaoJingRescueReady &&
+      !state.xiaoJingFreed && state.dialogueQueue.length === 0;
+    if (rescuePending) {
+      const w = 208;
+      const offscreen = pos.x < 12 || pos.x > HD_WIDTH - 12;
+      const peopleCanRescue = canRescueXiaoJing(state);
+      const text = offscreen
+        ? pos.x < 12 ? '← 左边的小井在等你' : '去右边救小井 →'
+        : peopleCanRescue
+          ? touchMode ? '点「抱/交」救小井' : '按 F 救小井'
+          : '走到小井身边';
+      const x = Math.max(18, Math.min(HD_WIDTH - w - 18, Math.round(pos.x - w / 2)));
+      const y = offscreen
+        ? Math.max(225, Math.min(440, Math.round(pos.y - 72)))
+        : Math.max(145, Math.round(pos.y - 56));
+      drawStardewPanel(ctx, x, y, w, 40, '#e9f6df');
+      drawPixelText(ctx, text, x + w / 2, y + 11, '#245647', 16, 'center', '');
+    } else if (pos.x > -40 && pos.x < HD_WIDTH + 40) {
+      drawPixelText(
+        ctx, state.xiaoJingFreed ? '♥ 小井 ♥' : '小井在泡泡里', pos.x, pos.y - 16,
+        state.xiaoJingFreed ? '#ff9ec4' : '#a8f7ff', 15, 'center',
+      );
+    }
+  }
+
+  private drawBossPromptHD(
+    ctx: CanvasRenderingContext2D,
+    state: GameState,
+    camX: number,
+    camY: number,
+    touchMode: boolean,
+  ): void {
+    if (!state.bossTriggered || state.bossIntroTimer > 0) return;
+    const boss = state.enemies.find((enemy) =>
+      enemy.alive && (enemy.kind === state.level.stageBossKind ||
+        (state.isCustomLevelTest && Math.abs(enemy.x - state.player.x) < 140 && isBossKind(enemy.kind)))
+    );
+    if (!boss) return;
+
+    let text = '';
+    let background = '#ffddb8';
+    let ink = '#842e2b';
+    if (boss.kind === 'boss_scarecrow') {
+      if (boss.state === 'telegraph') {
+        text = boss.scarecrowAttack?.kind === 'toss' ? '南瓜雨 · 离开落点' : '镰刀冲锋 · 跳';
+      } else if (boss.state === 'recover') {
+        text = '破绽 · 反击';
+        background = '#fff1b6';
+        ink = '#754413';
+      }
+    } else if (boss.kind === 'boss_crab') {
+      background = '#def8ed';
+      ink = '#174e60';
+      if (boss.state === 'telegraph') {
+        text = boss.captainAttack?.kind === 'slam' ? '砸浪 · 离开落点' : '巨钳冲锋 · 跳';
+      } else if (boss.state === 'staggered') {
+        text = '钳盾散开 · 追击';
+      } else if (boss.state === 'wave_windup' || (boss.state === 'recover' &&
+        state.projectiles.some((wave) => wave.kind === 'sea_wave' && wave.fromEnemy))) {
+        text = touchMode ? '浪靠近时点连击' : '浪靠近时挥剑';
+      }
+    } else if (boss.kind === 'boss_mushroom' && boss.queenSweep) {
+      const floor = boss.queenSweep.lane === 'floor';
+      background = floor ? '#e0f9dc' : '#f4e5ff';
+      ink = floor ? '#28583e' : '#59337d';
+      if (boss.state === 'telegraph') {
+        text = floor ? '地面孢子 · 跳上菌伞' : '高处孢子 · 回地面';
+      } else if (boss.state === 'recover') {
+        text = '女王现身 · 追击';
+        background = '#fff0c9';
+        ink = '#79502c';
+      }
+    } else if (boss.kind === 'rock_golem') {
+      const attack = boss.golemAttack;
+      background = '#efe1e0';
+      ink = '#57374f';
+      if (boss.state === 'telegraph' && attack?.kind === 'boulder') {
+        text = '滚石 · 跳过去';
+      } else if ((boss.state === 'telegraph' || boss.state === 'jump') && attack?.kind === 'slam') {
+        text = attack.onSeam ? '晶缝要碎 · 快离开' : '重落 · 离开标记';
+      } else if (boss.state === 'staggered') {
+        text = '晶核暴露 · 反击';
+        background = '#dff8eb';
+        ink = '#235d52';
+      } else if (boss.state === 'recover') {
+        text = '短暂破绽 · 反击';
+        background = '#fdf0d1';
+        ink = '#7d5128';
+      }
+    } else if (boss.kind === 'boss_lava_lizard') {
+      background = '#f9dfc1';
+      ink = '#823e3b';
+      if (boss.state === 'telegraph' && boss.lavaAttack) {
+        text = boss.lavaAttack.kind === 'rush' ? '冲撞 · 跳过火线' : '火雨 · 离开落点';
+      } else if (boss.state === 'staggered') {
+        text = '背甲裂开 · 追击';
+        background = '#e1f6da';
+        ink = '#39624a';
+      } else if (boss.state === 'recover') {
+        text = touchMode ? '背甲打开 · 点下劈' : '背甲打开 · 空中 S+J';
+        background = '#fff0b9';
+        ink = '#7a4922';
+      }
+    } else if (boss.kind === 'boss_slime' && boss.finalAttack) {
+      const attack = boss.finalAttack;
+      background = boss.phase === 1 ? '#e8f0cc' : boss.phase === 2 ? '#eee0fa' : '#ffedbf';
+      ink = boss.phase === 1 ? '#46633d' : boss.phase === 2 ? '#5c4273' : '#784923';
+      if (boss.state === 'telegraph') {
+        if (attack.kind === 'charge') text = '冲撞 · 跳起来';
+        else if (attack.kind === 'stars') text = '星芒 · 从空隙躲开';
+        else text = attack.kind === 'dive' ? '俯冲 · 离开落点' : '重砸 · 离开落点';
+      } else if (boss.state === 'jump' && attack.kind === 'dive') {
+        text = '俯冲 · 离开落点';
+      } else if (boss.state === 'recover' && attack.kind === 'dive') {
+        text = '落地了 · 现在反击';
       }
     }
+    if (!text) return;
+
+    const pos = this.toScreen(boss.x + boss.w / 2, boss.y - 15, camX, camY);
+    if (pos.x < 0 || pos.x > HD_WIDTH) return;
+    const aboveHudEdge = pos.y - 35 < 150;
+    const targetX = aboveHudEdge ? pos.x + (pos.x < HD_WIDTH / 2 ? 146 : -146) : pos.x;
+    const x = Math.max(102, Math.min(HD_WIDTH - 102, targetX));
+    const top = Math.max(150, pos.y - 35);
+    drawStardewPanel(ctx, x - 94, top, 188, 32, background);
+    drawPixelText(ctx, text, x, top + 8, ink, 16, 'center', '');
   }
 
   private drawFloatingTextsHD(
@@ -1577,12 +1865,19 @@ export class GameRenderer {
     camX: number,
     camY: number
   ): void {
+    ctx.save();
+    ctx.lineJoin = 'round';
     for (const ft of state.floatingTexts) {
       const pos = this.toScreen(ft.x, ft.y, camX, camY);
-      ctx.globalAlpha = Math.min(1, (ft.life / ft.maxLife) * 1.4);
-      drawPixelText(ctx, ft.text, pos.x, pos.y, ft.color, ft.size ?? 15, 'center', '#2d140c');
+      if (pos.x < -90 || pos.x > HD_WIDTH + 90 || pos.y < -32 || pos.y > HD_HEIGHT + 32) continue;
+      const life = Math.max(0, Math.min(1, ft.life / ft.maxLife));
+      const impact = /^[+-]\d/.test(ft.text) || /^(暴击|晶甲|熔甲|晶核)/.test(ft.text);
+      const pop = impact ? Math.max(0, Math.round((life - 0.76) * 19)) : 0;
+      ctx.globalAlpha = Math.min(1, life * 2.5);
+      drawPixelText(ctx, ft.text, pos.x, pos.y - pop, ft.color, (ft.size ?? 15) + pop,
+        'center', impact ? '' : '#2d140c', undefined, impact ? '#351c27' : undefined);
     }
-    ctx.globalAlpha = 1;
+    ctx.restore();
   }
 
   private drawTotemReviveOverlayHD(ctx: CanvasRenderingContext2D, state: GameState): void {
@@ -1604,151 +1899,91 @@ export class GameRenderer {
     ctx.restore();
   }
 
-  private drawHudHD(ctx: CanvasRenderingContext2D, state: GameState, t: number): void {
-    const { player } = state;
+  private drawHudHD(ctx: CanvasRenderingContext2D, state: GameState, t: number, touchMode: boolean): void {
+    const { player, cat } = state;
+    const font = touchMode ? 18 : 15;
+    drawStardewPanel(ctx, 16, 14, 524, 142);
 
-    // Top-Left Native HD Stardew HUD Panel (with Human-Cat Bond Gauge!)
-    drawStardewPanel(ctx, 16, 14, 524, 128);
-
-    // 2.5x Crisp Rounded Egg Emblem
-    ctx.drawImage(this.atlas.dandan.idle[0].normal, 24, 22, 44, 36);
-
-    // 5+ Big Gleaming Stardew Pixel Hearts
     const heartCount = Math.ceil(player.maxHp / 2);
-    const lowPulse = player.hp <= 3 ? Math.round(Math.sin(t * 10) * 2) : 0;
+    const step = Math.min(27, Math.floor(165 / Math.max(1, heartCount)));
+    const low = player.hp <= 3 && Math.sin(t * 8) > 0;
+    drawItemWell(ctx, 27, 23, 239, 31, low ? '#edb592' : '#ebc995');
     for (let i = 0; i < heartCount; i++) {
-      const hx = 74 + i * 24;
-      const hy = 25 + (i === 0 ? lowPulse : 0);
-      const heartHp = player.hp - i * 2;
-      const spr =
-        heartHp >= 2
-          ? this.atlas.ui.heartFull
-          : heartHp === 1
-            ? this.atlas.ui.heartHalf
-            : this.atlas.ui.heartEmpty;
-      ctx.drawImage(spr.normal, hx, hy, 21, 19);
+      const hp = player.hp - i * 2;
+      const spr = hp >= 2 ? this.atlas.ui.heartFull : hp === 1 ? this.atlas.ui.heartHalf : this.atlas.ui.heartEmpty;
+      const width = step - 3;
+      const height = Math.min(23, width);
+      ctx.drawImage(spr.normal, 32 + i * step, 38 - Math.floor(height / 2), width, height);
     }
+    drawPixelText(ctx, `${player.hp}/${player.maxHp}`, 258, 28, '#621f27', font, 'right', '');
 
-    // Golden Undying Totem Slot
-    const tx = 228;
-    const ty = 21;
-    ctx.fillStyle = player.hasTotem ? '#c9881c' : '#6e4526';
-    ctx.fillRect(tx, ty, 36, 32);
-    ctx.fillStyle = player.hasTotem ? '#fff3bd' : '#d6b680';
-    ctx.fillRect(tx + 2, ty + 2, 32, 28);
+    drawItemWell(ctx, 272, 23, 37, 31, player.hasTotem ? '#fff2b4' : '#ddbd89', player.hasTotem);
     if (player.hasTotem) {
-      ctx.drawImage(this.atlas.totem.normal, tx + 4, ty + 2, 26, 26);
+      ctx.drawImage(this.atlas.totem.normal, 278, 25, 25, 25);
     } else {
-      drawPixelText(ctx, '图腾', tx + 18, ty + 9, '#8c6540', 11, 'center', '');
+      drawPixelText(ctx, '图腾', 291, 30, '#705036', touchMode ? 14 : 12, 'center', '');
     }
 
-    // Clues & Coins
-    drawPixelText(
-      ctx,
-      `线索 ${player.clues.length}/${ALL_CLUE_IDS.length} [Tab]`,
-      274,
-      24,
-      player.clues.length >= ALL_CLUE_IDS.length ? '#2d7a22' : UI_COLORS.inkDark,
-      14,
-      'left',
-      ''
-    );
-    drawPixelText(ctx, `金币 ${player.coins}`, 426, 24, '#a85e10', 14, 'left', '');
+    drawItemWell(ctx, 315, 23, 111, 31, '#f5e6bf');
+    const clueText = `线索 ${player.clues.length}/${ALL_CLUE_IDS.length}${touchMode ? '' : ' [Tab]'}`;
+    drawPixelText(ctx, clueText, 370, 28, player.clues.length >= ALL_CLUE_IDS.length ? '#28683d' : UI_COLORS.inkDark,
+      font, 'center', '', 101);
+    drawItemWell(ctx, 432, 23, 96, 31, '#fcdfa0');
+    ctx.drawImage(this.atlas.ui.coin.normal, 437, 29, 18, 18);
+    drawPixelText(ctx, String(player.coins), 520, 28, '#744015', font + 1, 'right', '', 61);
 
-    // Middle Row: Human-Cat Bond Ultimate Gauge (0..100%)
     const bondReady = player.bondEnergy >= 100;
-    const bx = 28;
-    const by = 58;
-    const bw = 240;
-    ctx.fillStyle = '#3b2112';
-    ctx.fillRect(bx, by, bw, 15);
-    ctx.fillStyle = '#6e472d';
-    ctx.fillRect(bx + 2, by + 2, bw - 4, 11);
-    const bFill = Math.round(((bw - 4) * Math.min(100, player.bondEnergy)) / 100);
-    ctx.fillStyle = bondReady ? (Math.sin(t * 10) > 0 ? '#ffe552' : '#7ef2ff') : '#52d1f0';
-    ctx.fillRect(bx + 2, by + 2, bFill, 11);
-    ctx.fillStyle = 'rgba(255,255,255,0.45)';
-    ctx.fillRect(bx + 2, by + 2, bFill, 3);
-    drawPixelText(
-      ctx,
-      bondReady ? '★ 按 [R] 释放人猫合体奥义! ★' : `羁绊 ${player.bondEnergy}% (连击/抱Jett充能)`,
-      bx + bw + 10,
-      by + 1,
-      bondReady ? '#b83214' : '#1d5673',
-      13,
-      'left',
-      ''
-    );
+    const bondLabel = bondReady ? (touchMode ? '点「奥义」释放' : '[R] 释放人猫合体奥义')
+      : `羁绊 ${Math.floor(player.bondEnergy)}%`;
+    const dashCooldown = hasBlessing(state, 'swift_breeze') ? DASH_COOLDOWN * 0.7 : DASH_COOLDOWN;
+    const dashAvailable = player.onGround || player.canAirDash;
+    const dashCharge = dashAvailable ? 1 - player.dashCooldown / dashCooldown : 0;
+    drawPixelText(ctx, bondLabel, 28, 57, bondReady ? '#90421a' : '#205472', font, 'left', '');
+    drawPixelText(ctx, dashAvailable ? (touchMode ? '冲刺' : '冲刺 [Shift]') : '冲刺 · 落地恢复',
+      292, 57, '#3c5d37', font, 'left', '');
+    drawPixelMeter(ctx, 27, 78, 254, 13, player.bondEnergy / 100,
+      bondReady ? '#d99a2c' : '#36a9c5', bondReady ? '#fff1a5' : '#a6fbfc', 4);
+    drawPixelMeter(ctx, 291, 78, 237, 13, dashCharge, '#5b9946', '#bce78c', 4);
 
-    // Bottom Row: 2-Slot Weapon Loadout ([1] / [2], Q swap) with Upgrade Stars!
-    for (let slot = 0; slot < 2; slot++) {
-      const wx = 28 + slot * 124;
-      const wy = 80;
+    for (let slot = 0; slot < player.weapons.length; slot++) {
+      const wx = 27 + slot * 124;
+      const wy = 98;
       const wk = player.weapons[slot];
       const active = player.activeSlot === slot;
-      ctx.fillStyle = active ? '#e08b1b' : '#5e321a';
-      ctx.fillRect(wx, wy, 118, 46);
-      ctx.fillStyle = active ? '#fff4b8' : '#dfc189';
-      ctx.fillRect(wx + 2, wy + 2, 114, 42);
-      if (wk) {
-        const wLv = player.weaponLevels[wk] ?? 1;
-        const wName = getWeaponDisplayName(wk, wLv);
-        ctx.drawImage(this.atlas.weapons[wk].normal, wx + 5, wy + 9, 26, 26);
-        drawPixelText(
-          ctx,
-          `[${slot + 1}]${wName.slice(0, 5)}`,
-          wx + 34,
-          wy + 7,
-          active ? '#8c2a0f' : UI_COLORS.inkDark,
-          12,
-          'left',
-          ''
-        );
-        drawPixelText(
-          ctx,
-          '★'.repeat(wLv),
-          wx + 34,
-          wy + 24,
-          wLv >= 3 ? '#d96b0f' : '#9c6821',
-          12,
-          'left',
-          ''
-        );
-      } else {
-        drawPixelText(ctx, `[${slot + 1}] 空武器槽`, wx + 59, wy + 15, '#8c6540', 13, 'center', '');
+      drawItemWell(ctx, wx, wy, 118, 45, active ? '#fff0b4' : '#e4c991', active);
+      if (!wk) {
+        drawPixelText(ctx, `[${slot + 1}] 空槽`, wx + 59, wy + 13, '#705036', font, 'center', '');
+        continue;
       }
+
+      const level = player.weaponLevels[wk] ?? 1;
+      ctx.drawImage(this.atlas.weapons[wk].normal, wx + 5, wy + 7, 28, 28);
+      drawPixelText(ctx, `[${slot + 1}]${getWeaponDisplayName(wk, level).slice(0, 5)}`,
+        wx + 35, wy + 4, active ? '#802c16' : UI_COLORS.inkDark, touchMode ? 17 : 13, 'left', '', 78);
+      drawPixelText(ctx, '★'.repeat(level), wx + 35, wy + 24, '#835019', font - 1, 'left', '');
     }
 
-    // Red Mushroom Pouch [E]
-    drawPixelText(ctx, '红菇[E]', 282, 95, UI_COLORS.inkWarm, 12, 'left', '');
+    drawPixelText(ctx, touchMode ? '红菇' : '红菇 [E]', 276, 111, UI_COLORS.inkWarm, font, 'left', '');
     for (let i = 0; i < MAX_MUSHROOM_POUCH; i++) {
-      const mx = 334 + i * 32;
-      const my = 87;
-      ctx.fillStyle = '#572d18';
-      ctx.fillRect(mx, my, 28, 28);
-      ctx.fillStyle = '#d9b575';
-      ctx.fillRect(mx + 2, my + 2, 24, 24);
-      const mk = player.pouch[i];
-      if (mk) ctx.drawImage(this.atlas.mushrooms[mk].normal, mx + 2, my + 2, 24, 24);
+      const x = 336 + i * 34;
+      const y = 103;
+      const kind = player.pouch[i];
+      drawItemWell(ctx, x, y, 31, 34, kind ? '#f4dbac' : '#d4af78');
+      if (kind) ctx.drawImage(this.atlas.mushrooms[kind].normal, x + 3, y + 4, 25, 25);
     }
 
-    // Jett live status + affinity level
-    const jettStatus =
-      state.cat.idleAction === 'loaf'
-        ? '揣手手'
-        : state.cat.lockedEnemyId !== null
-          ? '锁敌中'
-          : `Lv.${state.cat.affinityLevel}`;
-    drawPixelText(ctx, `Jett:${jettStatus}`, 436, 95, '#2f6e24', 12, 'left', '');
+    const jettStatus = cat.idleAction === 'loaf' ? '揣手手' : cat.lockedEnemyId !== null ? '锁敌中' : `Lv.${cat.affinityLevel}`;
+    drawPixelText(ctx, 'Jett', 525, 101, '#345735', font - 1, 'right', '');
+    drawPixelText(ctx, jettStatus, 525, 120, '#345735', font - 1, 'right', '');
 
     // Active Mushroom Buff Countdown Pills + Active Roguelike Blessings Strip!
-    let buffY = 148;
+    let buffY = 163;
     if (player.speedBuffTimer > 0) {
       drawStardewPanel(ctx, 16, buffY, 224, 32, '#dff9ff');
       const ratio = Math.min(1, player.speedBuffTimer / BUFF_DURATION);
       ctx.fillStyle = '#4fc8f0';
       ctx.fillRect(24, buffY + 23, Math.round(208 * ratio), 4);
-      drawPixelText(ctx, `✦ 疾风移速 ${player.speedBuffTimer.toFixed(1)}s`, 26, buffY + 6, '#195a80', 14, 'left', '');
+      drawPixelText(ctx, `✦ 疾风移速 ${player.speedBuffTimer.toFixed(1)}s`, 26, buffY + 5, '#195a80', font, 'left', '');
       buffY += 36;
     }
     if (player.attackSpeedBuffTimer > 0) {
@@ -1756,14 +1991,14 @@ export class GameRenderer {
       const ratio = Math.min(1, player.attackSpeedBuffTimer / BUFF_DURATION);
       ctx.fillStyle = '#e89d23';
       ctx.fillRect(24, buffY + 23, Math.round(208 * ratio), 4);
-      drawPixelText(ctx, `✦ 狂攻射速 ${player.attackSpeedBuffTimer.toFixed(1)}s`, 26, buffY + 6, '#8a4612', 14, 'left', '');
+      drawPixelText(ctx, `✦ 狂攻射速 ${player.attackSpeedBuffTimer.toFixed(1)}s`, 26, buffY + 5, '#8a4612', font, 'left', '');
       buffY += 36;
     }
     if (player.blessings.length > 0) {
       const names = player.blessings.map((b) => BLESSING_MAP[b]?.name ?? b).join(' · ');
       const pw = Math.min(524, Math.max(200, names.length * 13 + 48));
       drawStardewPanel(ctx, 16, buffY, pw, 28, '#f5e8ff');
-      drawPixelText(ctx, `✦ 祝福：${names}`, 26, buffY + 6, '#5c2680', 12, 'left', '');
+      drawPixelText(ctx, `✦ 祝福：${names}`, 26, buffY + 4, '#5c2680', font, 'left', '', pw - 20);
     }
 
     // Boss Rush Wave & Speedrun Timer Pill (centered neatly in HUD-Minimap gap at x=751!)
@@ -1775,19 +2010,17 @@ export class GameRenderer {
         751,
         90,
         '#8a2b10',
-        14,
+        font,
         'center',
-        ''
+        '',
+        162
       );
     }
 
     // All 6 Biome Bosses Health Bar (Top Center!)
-    const activeBoss = state.enemies.find(
-      (e) =>
-        e.alive &&
-        ((isBossKind(e.kind) && state.bossTriggered) ||
-          (e.kind === 'rock_golem' && (state.bossTriggered || Math.abs(e.x - player.x) < 280)))
-    );
+    const activeBoss = state.bossTriggered
+      ? state.enemies.find((enemy) => enemy.alive && isBossKind(enemy.kind))
+      : undefined;
     if (activeBoss) {
       if (activeBoss.kind === 'boss_slime') {
         this.drawBossBarHD(
@@ -1800,18 +2033,19 @@ export class GameRenderer {
           activeBoss.hp,
           activeBoss.maxHp,
           activeBoss.phase === 1 ? '#62bf45' : activeBoss.phase === 2 ? '#b35cf2' : '#ff5e84',
-          activeBoss.phase === 1 ? '#a8eb7c' : activeBoss.phase === 2 ? '#e6b3ff' : '#ffd86b'
+          activeBoss.phase === 1 ? '#a8eb7c' : activeBoss.phase === 2 ? '#e6b3ff' : '#ffd86b',
+          touchMode
         );
       } else if (activeBoss.kind === 'boss_scarecrow') {
-        this.drawBossBarHD(ctx, '暴走南瓜稻草人', activeBoss.hp, activeBoss.maxHp, '#eb7b24', '#ffd873');
+        this.drawBossBarHD(ctx, '暴走南瓜稻草人', activeBoss.hp, activeBoss.maxHp, '#eb7b24', '#ffd873', touchMode);
       } else if (activeBoss.kind === 'boss_crab') {
-        this.drawBossBarHD(ctx, '海盗巨钳蟹船长', activeBoss.hp, activeBoss.maxHp, '#e04238', '#ff9e8a');
+        this.drawBossBarHD(ctx, '海盗巨钳蟹船长', activeBoss.hp, activeBoss.maxHp, '#e04238', '#ff9e8a', touchMode);
       } else if (activeBoss.kind === 'boss_mushroom') {
-        this.drawBossBarHD(ctx, '幻光菌伞女王', activeBoss.hp, activeBoss.maxHp, '#8b5cf6', '#9ef7ff');
+        this.drawBossBarHD(ctx, '幻光菌伞女王', activeBoss.hp, activeBoss.maxHp, '#8b5cf6', '#9ef7ff', touchMode);
       } else if (activeBoss.kind === 'boss_lava_lizard') {
-        this.drawBossBarHD(ctx, '熔岩炎魔蜥 (下劈踩背暴击!)', activeBoss.hp, activeBoss.maxHp, '#e8481c', '#ffe066');
+        this.drawBossBarHD(ctx, '熔岩炎魔蜥 (下劈踩背暴击!)', activeBoss.hp, activeBoss.maxHp, '#e8481c', '#ffe066', touchMode);
       } else {
-        this.drawBossBarHD(ctx, '矿洞领主 · 晶石岩石傀儡·觉醒', activeBoss.hp, activeBoss.maxHp, '#4ab8e0', '#a8f5ff');
+        this.drawBossBarHD(ctx, '矿洞领主 · 晶石岩石傀儡·觉醒', activeBoss.hp, activeBoss.maxHp, '#4ab8e0', '#a8f5ff', touchMode);
       }
     }
 
@@ -1852,24 +2086,15 @@ export class GameRenderer {
     hp: number,
     maxHp: number,
     barColor: string,
-    barLight: string
+    barLight: string,
+    touchMode: boolean
   ): void {
-    // Perfectly centered in the gap between Left HUD (x=540) and Right Minimap (x=962)!
     const centerX = 751;
     const barW = 344;
-    const bx = Math.round(centerX - barW / 2);
-    const by = 38;
-    drawStardewPanel(ctx, bx - 16, by - 24, barW + 32, 58);
-    drawPixelText(ctx, title, centerX, by - 16, UI_COLORS.inkDark, 15, 'center', '');
-    ctx.fillStyle = '#3d1e12';
-    ctx.fillRect(bx, by + 10, barW, 14);
-    ctx.fillStyle = '#6e3a29';
-    ctx.fillRect(bx + 2, by + 12, barW - 4, 10);
-    const fillW = Math.max(0, Math.round((hp / maxHp) * (barW - 4)));
-    ctx.fillStyle = barColor;
-    ctx.fillRect(bx + 2, by + 12, fillW, 10);
-    ctx.fillStyle = barLight;
-    ctx.fillRect(bx + 2, by + 12, fillW, 3);
+    const x = centerX - barW / 2;
+    drawStardewPanel(ctx, x - 16, 14, barW + 32, 60, '#f3ddba');
+    drawPixelText(ctx, title, centerX, 20, UI_COLORS.inkDark, touchMode ? 20 : 17, 'center', '', barW);
+    drawPixelMeter(ctx, x, 47, barW, 17, hp / maxHp, barColor, barLight, 8);
   }
 
   private drawComboCounterHD(ctx: CanvasRenderingContext2D, state: GameState, t: number): void {
@@ -2059,9 +2284,13 @@ export class GameRenderer {
     }
   }
 
-  private drawDialogueBoxHD(ctx: CanvasRenderingContext2D, state: GameState, t: number): void {
+  private drawDialogueBoxHD(ctx: CanvasRenderingContext2D, state: GameState, t: number, touchMode: boolean): void {
     const line = state.dialogueQueue[0];
     if (!line) return;
+    if (line.speaker === 'letter') {
+      this.drawLetterHD(ctx, line, state.dialogueCharCount, touchMode);
+      return;
+    }
 
     const bx = 96;
     const by = HD_HEIGHT - 164;
@@ -2079,8 +2308,43 @@ export class GameRenderer {
     });
 
     if (Math.sin(t * 7) > -0.2) {
-      drawPixelText(ctx, '▼ 按 空格 / 点击 继续', bx + bw - 26, by + bh - 28, UI_COLORS.inkWarm, 14, 'right', '');
+      drawPixelText(ctx, touchMode ? '▼ 轻触继续' : '▼ 空格或点击继续', bx + bw - 26, by + bh - 28, UI_COLORS.inkWarm, 14, 'right', '');
     }
+  }
+
+  private drawLetterHD(
+    ctx: CanvasRenderingContext2D,
+    line: DialogueLine,
+    visibleChars: number,
+    touchMode: boolean
+  ): void {
+    const x = 296;
+    const y = 148;
+    const w = 688;
+    const h = 410;
+    const finished = visibleChars >= line.text.length - 1;
+    ctx.fillStyle = 'rgba(38, 29, 40, 0.34)';
+    ctx.fillRect(0, 0, HD_WIDTH, HD_HEIGHT);
+    drawStardewPanel(ctx, x, y, w, h, '#fff4d8');
+    drawEnvelope(ctx, x + 43, y + 35, 4);
+    drawPixelText(ctx, line.name, x + 122, y + 34, '#7b3628', 30, 'left', '');
+    ctx.fillStyle = '#e3c38c';
+    ctx.fillRect(x + 40, y + 95, w - 80, 2);
+
+    let rowY = y + 124;
+    for (const paragraph of line.text.slice(0, Math.floor(visibleChars)).split('\n')) {
+      for (const row of wrapChineseText(paragraph, 25)) {
+        drawPixelText(ctx, row, x + 44, rowY, UI_COLORS.inkDark, 23, 'left', '');
+        rowY += 34;
+      }
+      rowY += 12;
+    }
+    if (finished) {
+      drawPixelText(ctx, '小井留', x + w - 44, y + 320, '#884235', 21, 'right', '');
+    }
+    const action = finished ? '收好信' : '显示全文';
+    const input = touchMode ? '轻触' : '空格或点击';
+    drawPixelText(ctx, `${input} · ${action}`, x + 44, y + h - 48, '#77543c', 17, 'left', '');
   }
 
   private drawJournalOverlayHD(ctx: CanvasRenderingContext2D, state: GameState): void {
@@ -2171,8 +2435,106 @@ export class GameRenderer {
     drawPixelText(ctx, '按 [Tab] 或 [Esc] 关闭手账', jx + jw / 2, jy + jh - 32, '#7a3818', 15, 'center', '');
   }
 
-  private drawOverlaysHD(ctx: CanvasRenderingContext2D, state: GameState, t: number): void {
+  private drawVictoryReturnButton(ctx: CanvasRenderingContext2D, y: number, touchMode: boolean): void {
+    const rect = { x: 492, y, w: 296, h: 52 };
+    drawStardewPanel(ctx, rect.x, rect.y, rect.w, rect.h, '#d4eac2');
+    drawPixelText(ctx, '回星露农舍', 640, y + 15, '#28583d', 20, 'center', '');
+    if (!touchMode) {
+      drawPixelText(ctx, '按空格或点击', 640, y + 65, UI_COLORS.inkWarm, 14, 'center', '');
+    }
+    this.interactiveButtons.push({ id: 'go_homestead', rect });
+  }
+
+  private drawCampaignVictoryHD(
+    ctx: CanvasRenderingContext2D,
+    state: GameState,
+    t: number,
+    touchMode: boolean,
+  ): void {
+    ctx.fillStyle = 'rgba(29, 19, 38, 0.62)';
+    ctx.fillRect(0, 0, HD_WIDTH, HD_HEIGHT);
+    drawStardewPanel(ctx, 252, 108, 776, 500, '#fbebcd');
+    drawPixelText(ctx, '救回小井啦！', 640, 135, '#8e4a3d', 36, 'center', '');
+
+    ctx.fillStyle = '#d8b994';
+    ctx.fillRect(384, 196, 512, 160);
+    ctx.fillStyle = '#f6dcc0';
+    ctx.fillRect(387, 199, 506, 154);
+    ctx.fillStyle = '#e5baaa';
+    ctx.fillRect(387, 314, 506, 39);
+    ctx.fillStyle = '#d0a38b';
+    ctx.fillRect(387, 314, 506, 2);
+    const scene = [
+      { sprite: this.atlas.dandan.eat.normal, x: 512 },
+      { sprite: this.atlas.cat.loaf[0].normal, x: 640 },
+      { sprite: this.atlas.xiaoJing.wave.flipped, x: 768 },
+    ];
+    for (const { sprite, x } of scene) {
+      ctx.fillStyle = '#d3a28d';
+      ctx.fillRect(x - 35, 323, 70, 6);
+      ctx.drawImage(sprite, x - sprite.width * 2, 323 - sprite.height * 4, sprite.width * 4, sprite.height * 4);
+    }
+    const pulse = Math.sin(t * 3) > 0;
+    const stars = [{ x: 431, y: 244 }, { x: 598, y: 224 }, { x: 699, y: 243 }, { x: 850, y: 226 }];
+    for (const { x, y } of stars) {
+      ctx.fillStyle = pulse ? '#fff7d9' : '#fdefc9';
+      ctx.fillRect(x - 7, y, 15, 3);
+      ctx.fillRect(x - 1, y - 6, 3, 15);
+    }
+    drawPixelText(ctx, '回家喝汤吧。以后小井会在院子里摆摊。', 640, 370, '#75463e', 18, 'center', '');
+
+    const stats = [
+      { label: '得分', value: String(state.player.score) },
+      { label: '金币', value: String(state.player.coins) },
+      { label: '最高连击', value: `×${state.player.bestCombo}` },
+    ];
+    for (let i = 0; i < stats.length; i++) {
+      const x = 493 + i * 147;
+      drawPixelText(ctx, stats[i].label, x, 421, UI_COLORS.inkWarm, 15, 'center', '');
+      drawPixelText(ctx, stats[i].value, x, 446, '#3e3a62', 21, 'center', '');
+    }
+    this.drawVictoryReturnButton(ctx, 505, touchMode);
+  }
+
+  private drawBossRushVictoryHD(ctx: CanvasRenderingContext2D, state: GameState, touchMode: boolean): void {
+    ctx.fillStyle = 'rgba(20, 18, 38, 0.74)';
+    ctx.fillRect(0, 0, HD_WIDTH, HD_HEIGHT);
+    drawStardewPanel(ctx, 308, 106, 664, 506, '#f1e3dc');
+
+    const noHit = !state.bossRushTookDamage;
+    ctx.fillStyle = '#63465b';
+    ctx.fillRect(605, 154, 70, 46);
+    ctx.fillRect(614, 145, 52, 64);
+    ctx.fillStyle = noHit ? '#eeba6c' : '#bca6c6';
+    ctx.fillRect(622, 174, 36, 16);
+    ctx.fillRect(622, 166, 7, 10);
+    ctx.fillRect(636, 159, 8, 17);
+    ctx.fillRect(651, 166, 7, 10);
+    ctx.fillStyle = noHit ? '#fff4ba' : '#f8e4fc';
+    ctx.fillRect(625, 184, 30, 3);
+    ctx.fillRect(638, 172, 4, 4);
+
+    drawPixelText(ctx, '六王连战完成', 640, 221, '#54415f', 34, 'center', '');
+    if (noHit) drawPixelText(ctx, '无伤金冠', 640, 267, '#86551f', 17, 'center', '');
+    const best = state.saveData.stats.bossRushBestTime ?? state.bossRushTimer;
+    const times = [
+      { label: '本次用时', value: state.bossRushTimer, x: 514 },
+      { label: '最好成绩', value: best, x: 766 },
+    ];
+    for (const { label, value, x } of times) {
+      ctx.fillStyle = '#e9d8da';
+      ctx.fillRect(x - 103, 309, 206, 79);
+      drawPixelText(ctx, label, x, 321, '#725365', 15, 'center', '');
+      drawPixelText(ctx, `${value.toFixed(1)} 秒`, x, 348, '#3e3259', 24, 'center', '');
+    }
+    drawPixelText(ctx, `得分 ${state.player.score}    金币 ${state.player.coins}    最高连击 ×${state.player.bestCombo}`, 640, 426, '#583b56', 16, 'center', '');
+    this.drawVictoryReturnButton(ctx, 502, touchMode);
+  }
+
+  private drawOverlaysHD(ctx: CanvasRenderingContext2D, state: GameState, t: number, touchMode: boolean): void {
     if (state.mode === 'title') {
+      const resumeIndex = state.player.clues.length > 0
+        ? getAdventureResumeIndex(state.player.clues, state.saveData.xiaoJingRescued) : null;
       // Minimalist Iconic Carved Title Plaque — ONLY "蛋蛋闯关记"!
       drawStardewPanel(ctx, 390, 22, 500, 92);
       ctx.drawImage(this.atlas.mushrooms.red.normal, 416, 46, 42, 42);
@@ -2206,7 +2568,8 @@ export class GameRenderer {
         );
         drawPixelText(
           ctx,
-          clueFound ? '✓ 已寻获小井线索' : lvl.hasBoss ? '含 6 线索石碑 · 三形态Boss' : '点击或按数字键选关',
+          idx === resumeIndex ? '从本关起点继续' : lvl.hasBoss && state.saveData.xiaoJingRescued
+            ? '小井已回家' : clueFound ? '线索已找到' : touchMode ? '点按预览' : '点击或按数字键选关',
           card.x + card.w / 2,
           card.y + 34,
           clueFound ? '#2d7a22' : UI_COLORS.inkWarm,
@@ -2227,7 +2590,7 @@ export class GameRenderer {
       );
       drawPixelText(
         ctx,
-        `▶ 出发：${ALL_LEVELS[state.selectedTitleLevel].shortName}`,
+        `▶ ${state.selectedTitleLevel === resumeIndex ? '续玩' : '出发'} · ${ALL_LEVELS[state.selectedTitleLevel].shortName}`,
         TITLE_START_BTN.x + TITLE_START_BTN.w / 2,
         TITLE_START_BTN.y + 14,
         '#572611',
@@ -2368,8 +2731,8 @@ export class GameRenderer {
       drawPixelText(
         ctx,
         state.isCustomLevelTest
-          ? '太棒了！你的自制关卡试玩成功！'
-          : `已收集小井线索 (${state.player.clues.length}/${ALL_CLUE_IDS.length})，所有金币与进度已自动存档！`,
+          ? state.level.name
+          : `小井的线索 ${state.player.clues.length}/${ALL_CLUE_IDS.length}`,
         640,
         274,
         UI_COLORS.inkDark,
@@ -2387,65 +2750,25 @@ export class GameRenderer {
         'center',
         ''
       );
-      drawPixelText(
-        ctx,
-        state.isCustomLevelTest ? '按 空格 返回关卡编辑器' : '按 空格 进入下一关 · 或按 [B] 回农舍强武器',
-        640,
-        366,
-        '#8a441e',
-        16,
-        'center',
-        ''
-      );
-      drawStardewPanel(ctx, 490, 404, 300, 44, '#c8f2b6');
-      drawPixelText(ctx, '🏡 回星露农舍强化/换装 [B]', 640, 418, '#245916', 15, 'center', '');
-      this.interactiveButtons.push({ id: 'go_homestead', rect: { x: 490, y: 404, w: 300, h: 44 } });
+      const primary = { x: state.isCustomLevelTest ? 500 : 396, y: 387, w: 280, h: 50 };
+      const ready = state.stageClearTimer > 0.7;
+      const next = ALL_LEVELS[state.levelIndex + 1];
+      drawStardewPanel(ctx, primary.x, primary.y, primary.w, primary.h, ready ? '#ffe79c' : '#ebd3a2');
+      drawPixelText(ctx, state.isCustomLevelTest ? '返回工坊' : `下一关 · ${next?.shortName ?? '完成冒险'}`,
+        primary.x + primary.w / 2, 403, '#5b351b', 17, 'center', '');
+      if (ready) this.interactiveButtons.push({ id: 'confirm_transition', rect: primary });
+      if (!state.isCustomLevelTest) {
+        const home = { x: 692, y: 387, w: 190, h: 50 };
+        drawStardewPanel(ctx, home.x, home.y, home.w, home.h, '#c8f2b6');
+        drawPixelText(ctx, '回农舍', home.x + home.w / 2, 403, '#245916', 17, 'center', '');
+        this.interactiveButtons.push({ id: 'go_homestead', rect: home });
+      }
       return;
     }
 
     if (state.mode === 'victory') {
-      ctx.fillStyle = 'rgba(28, 16, 8, 0.56)';
-      ctx.fillRect(0, 0, HD_WIDTH, HD_HEIGHT);
-      drawStardewPanel(ctx, 290, 136, 700, 412);
-      drawPixelText(
-        ctx,
-        state.isBossRush ? '👑 六 王 连 战 制 霸 大 成 功 👑' : '★ 营 救 小 井 大 成 功 ★',
-        640,
-        162,
-        '#b85b18',
-        31,
-        'center',
-        '#fff2c2'
-      );
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(this.atlas.dandan.eat.normal, 464, 224, 92, 78);
-      ctx.drawImage(this.atlas.cat.loaf[0].normal, 592, 240, 96, 62);
-      ctx.drawImage(this.atlas.xiaoJing.wave.normal, 712, 220, 84, 84);
-      drawPixelText(
-        ctx,
-        state.isBossRush
-          ? `耗时 ${state.bossRushTimer.toFixed(1)} 秒连续击溃全部 6 大风貌王者！${state.bossRushTookDamage ? '' : ' 👑 无伤金冠！'}`
-          : '虽然小井还在滔滔不绝地唠叨，但他已经搬进星露农舍院子里开杂货摊啦！',
-        640,
-        326,
-        UI_COLORS.inkDark,
-        17,
-        'center',
-        ''
-      );
-      drawPixelText(
-        ctx,
-        `最终得分: ${state.player.score}   总金币: ${state.player.coins}   最高连击: ×${state.player.bestCombo}`,
-        640,
-        374,
-        '#3f7a24',
-        17,
-        'center',
-        ''
-      );
-      drawStardewPanel(ctx, 430, 444, 420, 56, '#c8f2b6');
-      drawPixelText(ctx, '🏡 按 空格 / 点击 返回星露农舍（小井在等你！）', 640, 462, '#245916', 17, 'center', '');
-      this.interactiveButtons.push({ id: 'go_homestead', rect: { x: 430, y: 444, w: 420, h: 56 } });
+      if (state.isBossRush) this.drawBossRushVictoryHD(ctx, state, touchMode);
+      else this.drawCampaignVictoryHD(ctx, state, t, touchMode);
       return;
     }
 
@@ -2456,12 +2779,15 @@ export class GameRenderer {
       drawStardewPanel(ctx, 330, 200, 620, 268);
       drawPixelText(ctx, '蛋蛋体力耗尽了...', 640, 226, '#b5322e', 30, 'center', '');
       drawPixelText(ctx, '小狸花 Jett 轻轻蹭了蹭蛋蛋，鼓励你再站起来！', 640, 282, UI_COLORS.inkDark, 18, 'center', '');
+      const retry = { x: hasLit ? 408 : 515, y: 374, w: 250, h: 54 };
+      drawStardewPanel(ctx, retry.x, retry.y, retry.w, retry.h, '#ffe79c');
+      drawPixelText(ctx, hasLit ? '从篝火重试' : '重新挑战', retry.x + retry.w / 2, 391, '#5b351b', 18, 'center', '');
+      this.interactiveButtons.push({ id: 'confirm_transition', rect: retry });
       if (hasLit) {
-        drawPixelText(ctx, '▶ 按 空格 / Enter 从篝火复活点满血重生', 640, 340, '#3a7a22', 19, 'center', '');
-        drawPixelText(ctx, '或按 [R] 从本关起点重新开始', 640, 390, UI_COLORS.inkWarm, 16, 'center', '');
-      } else {
-        drawPixelText(ctx, '小贴士：钻进秘密管道或开高台星露宝箱可拿新武器与黄金不死图腾！', 640, 340, UI_COLORS.inkWarm, 15, 'center', '');
-        drawPixelText(ctx, '▶ 按 空格 / Enter 重新挑战本关', 640, 392, '#592914', 19, 'center', '');
+        const restart = { x: 674, y: 374, w: 198, h: 54 };
+        drawStardewPanel(ctx, restart.x, restart.y, restart.w, restart.h);
+        drawPixelText(ctx, '从本关起点重来', restart.x + restart.w / 2, 391, UI_COLORS.inkDark, 16, 'center', '');
+        this.interactiveButtons.push({ id: 'restart_stage', rect: restart });
       }
     }
   }

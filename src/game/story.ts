@@ -93,6 +93,14 @@ export const CLUE_META: Record<
   },
 };
 
+export const FARM_LETTER: DialogueLine = {
+  speaker: 'letter',
+  name: '给蛋蛋的一封信',
+  text:
+    '蛋蛋，今天轮到你当主角啦。往东走之前，记得低头看看，Jett 已经在门口等你了。\n' +
+    '路上可以慢慢逛。累了就找个篝火坐一会儿，回来还有一锅蘑菇汤等着我们。',
+};
+
 export const LEVEL_INTRO_DIALOGUE: Record<number, DialogueLine[]> = {
   0: [
     {
@@ -151,7 +159,7 @@ export const LEVEL_INTRO_DIALOGUE: Record<number, DialogueLine[]> = {
     {
       speaker: 'jett',
       name: '小狸花 Jett',
-      text: '喵呜！利用热气流和移动黑曜石台飞跃岩浆，空中 S+J 下劈还能踩尖刺管弹跳！',
+      text: '喵呜！热气能把我们托起来。在空中下劈尖刺管，还能借力弹第二次。',
     },
   ],
   5: [
@@ -332,5 +340,23 @@ export const VICTORY_REUNION_DIALOGUE: DialogueLine[] = [
     speaker: 'jett',
     name: '小狸花 Jett',
     text: '喵哈哈哈～（一边蹭小井一边贴贴蛋蛋）不管啦，能平安团聚回家喝蘑菇汤就是最棒的冒险！',
+  },
+];
+
+export const HOMECOMING_DIALOGUE: DialogueLine[] = [
+  {
+    speaker: 'xiaojing',
+    name: '小井',
+    text: '汤好啦。先喝一口，等你喝完我再讲那只大螃蟹的事。',
+  },
+  {
+    speaker: 'dandan',
+    name: '小蛋蛋',
+    text: '那我喝慢一点。今天我们就在家里待一会儿吧。',
+  },
+  {
+    speaker: 'jett',
+    name: '小狸花 Jett',
+    text: '喵。（已经在锅旁边把两只爪子揣好了。）',
   },
 ];

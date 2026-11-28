@@ -1,16 +1,37 @@
 import { hasBlessing } from './blessings';
 import { damagePlayer, getPlayerAttackHitbox, registerComboHit } from './combat';
 import { rectsOverlap } from './physics';
-import { evaluateAchievements, getWeaponDisplayName } from './saveSystem';
+import { evaluateAchievements, getWeaponDisplayName, syncStateToSave } from './saveSystem';
 import {
   GameAudioEvents,
   GameState,
   InputSnapshot,
+  LevelProp,
   Rect,
   TILE_SIZE,
   WeaponKind,
   WeaponPedestal,
 } from './types';
+
+export function isStageClueLocked(state: GameState): boolean {
+  const { level } = state;
+  return !state.isCustomLevelTest && !level.hasBoss && level.stageBossKind !== undefined &&
+    state.enemies.some((enemy) => enemy.kind === level.stageBossKind && enemy.alive);
+}
+
+export function findNearbyMailbox(state: GameState): LevelProp | undefined {
+  const { player, level } = state;
+  return level.props.find((prop) =>
+    prop.kind === 'mailbox' &&
+    Math.hypot(player.x + player.w / 2 - prop.x - 8, player.y + player.h / 2 - prop.y + 18) < 27
+  );
+}
+
+export function canRescueXiaoJing(state: GameState): boolean {
+  const { player, xiaoJingPos } = state;
+  return state.xiaoJingRescueReady && !state.xiaoJingFreed && xiaoJingPos !== null &&
+    Math.hypot(player.x + player.w / 2 - xiaoJingPos.x - 10, player.y + player.h / 2 - xiaoJingPos.y - 10) < 42;
+}
 
 export function updateMovingPlatforms(state: GameState, dt: number): void {
   for (const mp of state.movingPlatforms) {
@@ -266,14 +287,17 @@ export function equipFromPedestal(
 
   // Already equipped in one of our 2 slots? Just switch to it!
   if (player.weapons[0] === incoming || player.weapons[1] === incoming) {
-    player.activeSlot = player.weapons[0] === incoming ? 0 : 1;
+    const slot = player.weapons[0] === incoming ? 0 : 1;
+    if (player.activeSlot !== slot) {
+      player.activeSlot = slot;
+      syncStateToSave(state);
+    }
     audio.switchWeapon = true;
     return true;
   }
 
   if (!player.unlockedWeapons.includes(incoming)) {
     player.unlockedWeapons.push(incoming);
-    evaluateAchievements(state, audio);
   }
   const displayName = getWeaponDisplayName(incoming, player.weaponLevels[incoming] ?? 1);
 
@@ -295,9 +319,10 @@ export function equipFromPedestal(
     });
     // Trigger subtle Jett tip on first second weapon!
     if (state.levelIndex === 0 && !state.cat.speechText) {
-      state.cat.speechText = '哇拿到新武器啦！按 [Q] 秒切双武器，按 [F] 还能抱抱我♥';
+      state.cat.speechText = '拿到新武器了！两把武器可以随时切换。';
       state.cat.speechTimer = 4.6;
     }
+    evaluateAchievements(state, audio);
     return true;
   }
 
@@ -316,6 +341,7 @@ export function equipFromPedestal(
     life: 1.25,
     maxLife: 1.25,
   });
+  evaluateAchievements(state, audio);
   return true;
 }
 

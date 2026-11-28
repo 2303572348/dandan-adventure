@@ -1,264 +1,519 @@
-import { BiomePalette } from './palette';
-import { drawPixelLine } from './pixelRenderer';
-import { BiomeId, LevelProp, WORLD_VIEW_H, WORLD_VIEW_W } from '../game/types';
+import { BIOME_ATMOSPHERE, BIOME_PALETTES, BiomePalette } from './palette';
+import { drawContactShadow, drawPixelGlow, drawPixelLine } from './pixelRenderer';
+import { BiomeId, LevelProp, TILE_SIZE, TileType, WORLD_VIEW_H, WORLD_VIEW_W } from '../game/types';
 
-function lerpColor(hexA: string, hexB: string, t: number): string {
-  const a = parseInt(hexA.slice(1), 16);
-  const b = parseInt(hexB.slice(1), 16);
-  const ar = (a >> 16) & 255;
-  const ag = (a >> 8) & 255;
-  const ab = a & 255;
-  const br = (b >> 16) & 255;
-  const bg = (b >> 8) & 255;
-  const bb = b & 255;
-  return `rgb(${Math.round(ar + (br - ar) * t)},${Math.round(ag + (bg - ag) * t)},${Math.round(ab + (bb - ab) * t)})`;
+const VIEW_W = WORLD_VIEW_W;
+const VIEW_H = WORLD_VIEW_H;
+const SCENERY_WIDTH = 768;
+const sceneryCache = new WeakMap<BiomePalette, Partial<Record<BiomeId, Scenery>>>();
+
+interface Scenery {
+  sky: HTMLCanvasElement;
+  far: HTMLCanvasElement;
+  mid: HTMLCanvasElement;
+  near: HTMLCanvasElement;
 }
 
-// Exquisite painterly pixel-art parallax skies, volumetric God Rays, ocean horizons,
-// mine stalactites, lava waterfalls, and sunset temples — unique per biome!
+function wrap(value: number, span: number): number {
+  return ((value % span) + span) % span;
+}
+
+function sceneryLayer(width: number): CanvasRenderingContext2D {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = VIEW_H;
+  return canvas.getContext('2d')!;
+}
+
+function bakeScenery(biome: BiomeId, p: BiomePalette): Scenery {
+  const sky = sceneryLayer(VIEW_W);
+  const far = sceneryLayer(SCENERY_WIDTH);
+  const mid = sceneryLayer(SCENERY_WIDTH);
+  const near = sceneryLayer(SCENERY_WIDTH);
+  const atmosphere = BIOME_ATMOSPHERE[biome];
+  const sunX = biome === 'dock' ? 284 : biome === 'ruins' ? 244 : 270;
+  const sunY = biome === 'ruins' ? 99 : 48;
+  const sunR = biome === 'ruins' ? 28 : 15;
+
+  const skyColor = sky.createLinearGradient(0, 0, 0, VIEW_H);
+  skyColor.addColorStop(0, p.skyTop);
+  skyColor.addColorStop(0.46, p.skyMid);
+  skyColor.addColorStop(0.78, p.skyBottom);
+  sky.fillStyle = skyColor;
+  sky.fillRect(0, 0, VIEW_W, VIEW_H);
+
+  const glow = sky.createRadialGradient(sunX, sunY, sunR * 0.6, sunX, sunY, sunR * 4.6);
+  glow.addColorStop(0, p.sunHalo);
+  glow.addColorStop(1, 'transparent');
+  sky.fillStyle = glow;
+  sky.fillRect(0, 0, VIEW_W, VIEW_H);
+
+  if (biome !== 'mine') {
+    const moon = biome === 'forest';
+    for (let dy = -sunR; dy <= sunR; dy++) {
+      const span = Math.floor(Math.sqrt(sunR ** 2 - dy ** 2));
+      const cutY = dy + 4;
+      const cut = moon && Math.abs(cutY) < sunR - 2
+        ? 6 - Math.floor(Math.sqrt((sunR - 2) ** 2 - cutY ** 2))
+        : span + 1;
+      const width = Math.min(2 * span + 1, span + cut);
+      if (width <= 0) continue;
+      sky.fillStyle = dy > sunR / 2 && !moon ? p.skyBottom : p.sunColor;
+      sky.fillRect(sunX - span, sunY + dy, width, 1);
+    }
+  }
+
+  const horizonY = biome === 'dock' ? 146 : 142;
+  for (let x = 0; x < SCENERY_WIDTH; x += 2) {
+    const u = x / SCENERY_WIDTH * Math.PI * 2;
+    const ridge = Math.sin(u * 2) * 22 + Math.sin(u * 3 + 1.4) * 13 + Math.cos(u * 7) * 5;
+    if (biome === 'dock') {
+      const island = Math.max(0, ridge - 10);
+      far.fillStyle = p.farHill;
+      far.fillRect(x, horizonY - Math.round(island), 2, Math.round(island));
+      continue;
+    }
+
+    const y = Math.round(horizonY - ridge);
+    far.fillStyle = p.farHill;
+    far.fillRect(x, y, 2, VIEW_H - y);
+    far.fillStyle = p.farHillShade;
+    far.fillRect(x, y + 12 + Math.round(Math.sin(u * 9) * 4), 2, VIEW_H - y);
+    if (biome === 'farm' || biome === 'ruins') {
+      far.fillStyle = biome === 'farm' ? '#d5e5ec' : '#df9c82';
+      far.fillRect(x, y, 2, Math.max(0, Math.min(5, 117 - y)));
+    }
+
+    if (biome === 'ruins') continue;
+    const slope = Math.round(178 + Math.sin(u * 3) * 16 + Math.sin(u * 6 + 0.8) * 6);
+    mid.fillStyle = p.midHillShade;
+    mid.fillRect(x, slope, 2, VIEW_H - slope);
+    mid.fillStyle = p.midHill;
+    mid.fillRect(x, slope, 2, 5 + Math.floor(Math.sin(u * 10) * 2));
+
+    if (biome === 'mine') {
+      const tip = Math.round(17 + Math.sin(u * 9) * 9 + Math.sin(u * 23) * 5);
+      far.fillStyle = '#14192d';
+      far.fillRect(x, 0, 2, tip);
+      far.fillStyle = p.farHill;
+      far.fillRect(x, tip - 3, 2, 3);
+    }
+  }
+
+  if (biome === 'dock') {
+    const sea = far.createLinearGradient(0, horizonY, 0, VIEW_H);
+    sea.addColorStop(0, '#61bfca');
+    sea.addColorStop(0.28, '#368fb2');
+    sea.addColorStop(1, '#245e92');
+    far.fillStyle = sea;
+    far.fillRect(0, horizonY, SCENERY_WIDTH, VIEW_H - horizonY);
+  }
+
+  // The mist passes in front of distant shapes and behind the nearer scenery.
+  const mist = far.createLinearGradient(0, horizonY - 30, 0, horizonY + 42);
+  mist.addColorStop(0, 'transparent');
+  mist.addColorStop(0.46, atmosphere.mist);
+  mist.addColorStop(1, 'transparent');
+  far.fillStyle = mist;
+  far.fillRect(0, horizonY - 30, SCENERY_WIDTH, 72);
+
+  if (biome === 'ruins') {
+    for (let x = 0; x < SCENERY_WIDTH; x += 48) {
+      mid.fillStyle = p.midHillShade;
+      mid.fillRect(x + 1, 136, 9, VIEW_H - 136);
+      mid.fillRect(x, 128, 48, 8);
+      mid.fillRect(x + 10, 136, 5, 9);
+      mid.fillRect(x + 43, 136, 5, 9);
+      mid.fillStyle = p.midHill;
+      mid.fillRect(x, 128, 48, 2);
+      mid.fillRect(x + 2, 143, 2, VIEW_H - 143);
+      mid.fillRect(x + 14, 133, 24, 1);
+    }
+  }
+
+  for (let i = 0; i < 24; i++) {
+    const x = i * 32 + 16;
+    const hash = (i * 71 + 23) % 97;
+    const base = 204 + hash % 13;
+    const h = 24 + hash % 36;
+    if (biome === 'forest') {
+      near.fillStyle = p.nearTree;
+      near.fillRect(x - 2, base - h, 4, h + 14);
+      for (let row = 0; row < h; row += 4) {
+        const w = 2 + Math.floor(row * 11 / h);
+        near.fillStyle = row % 12 === 0 ? p.nearTreeHighlight : p.nearTree;
+        near.fillRect(x - w - 2, base - h + row, w * 2 + 3, 4);
+        near.fillStyle = p.nearTree;
+        near.fillRect(x - w, base - h + row + 1, w * 2 + 3, 4);
+      }
+    } else if (biome === 'mine' || biome === 'volcano' || biome === 'ruins') {
+      const y = base - h - (biome === 'ruins' ? 0 : 8);
+      const w = 8 + hash % 10;
+      near.fillStyle = p.nearTree;
+      near.fillRect(x - 3, y + 4, w + 3, VIEW_H - y);
+      near.fillRect(x, y, w - 3, 7);
+      near.fillStyle = p.nearTreeHighlight;
+      near.fillRect(x, y + 5, 2, h - 6);
+      near.fillRect(x + 3, y + 2, w - 7, 2);
+      if (biome === 'mine' && i % 3 === 1) {
+        near.fillStyle = '#5888a6';
+        near.fillRect(x + 4, base - 13, 3, 8);
+        near.fillRect(x + 7, base - 9, 2, 6);
+      }
+    } else if (biome === 'farm') {
+      near.fillStyle = p.nearTree;
+      near.fillRect(x - 2, base - h + 13, 4, h + 10);
+      near.fillRect(x - 13, base - h + 7, 26, 12);
+      near.fillRect(x - 9, base - h + 3, 20, 20);
+      near.fillRect(x - 5, base - h, 12, 24);
+      near.fillStyle = p.nearTreeHighlight;
+      near.fillRect(x - 7, base - h + 4, 11, 3);
+      near.fillRect(x - 11, base - h + 9, 7, 2);
+    } else if (hash % 3 === 0) {
+      near.fillStyle = '#78b6ae';
+      near.fillRect(x - 8, base - 7, 18, 6);
+      near.fillRect(x - 4, base - 10, 11, 4);
+      near.fillStyle = '#b7d9bc';
+      near.fillRect(x - 4, base - 10, 8, 1);
+    }
+  }
+
+  return { sky: sky.canvas, far: far.canvas, mid: mid.canvas, near: near.canvas };
+}
+
+function drawSceneryStrip(
+  ctx: CanvasRenderingContext2D,
+  layer: HTMLCanvasElement,
+  offset: number,
+  y = 0
+): void {
+  const x = wrap(Math.round(offset), layer.width);
+  const width = Math.min(VIEW_W, layer.width - x);
+  ctx.drawImage(layer, x, 0, width, VIEW_H, 0, y, width, VIEW_H);
+  if (width < VIEW_W) {
+    const rest = VIEW_W - width;
+    ctx.drawImage(layer, 0, 0, rest, VIEW_H, width, y, rest, VIEW_H);
+  }
+}
+
 export function drawBiomeBackground(
   ctx: CanvasRenderingContext2D,
   biome: BiomeId,
   p: BiomePalette,
   camX: number,
-  t: number
+  t: number,
+  camY = 0
 ): void {
-  const W = WORLD_VIEW_W;
-  const H = WORLD_VIEW_H;
-
-  // 1. Rich multi-step sky gradient with subtle pixel dithering bands
-  const bands = 24;
-  const bandH = Math.ceil(H / bands);
-  for (let i = 0; i < bands; i++) {
-    const ratio = i / (bands - 1);
-    ctx.fillStyle =
-      ratio < 0.48
-        ? lerpColor(p.skyTop, p.skyMid, ratio / 0.48)
-        : lerpColor(p.skyMid, p.skyBottom, (ratio - 0.48) / 0.52);
-    ctx.fillRect(0, i * bandH, W, bandH + 1);
+  let layers = sceneryCache.get(p);
+  if (!layers) {
+    layers = {};
+    sceneryCache.set(p, layers);
   }
+  const { sky, far, mid, near } = layers[biome] ??= bakeScenery(biome, p);
+  ctx.drawImage(sky, 0, 0);
 
-  // 2. Biome Celestial Body / Cave Vault Ceiling
-  if (biome === 'mine') {
-    // Subterranean cavern vault ceiling & hanging stalactites!
-    ctx.fillStyle = '#0d101f';
-    ctx.fillRect(0, 0, W, 18);
-    for (let x = 0; x < W; x += 2) {
-      const wx = x + camX * 0.25;
-      const stal = Math.round(14 + Math.sin(wx * 0.06) * 8 + Math.sin(wx * 0.17) * 5);
-      ctx.fillStyle = '#181e36';
-      ctx.fillRect(x, 0, 2, stal);
-      ctx.fillStyle = '#283254';
-      ctx.fillRect(x, stal - 3, 2, 3);
-    }
-    // Distant sparkling cave crystals on far wall
-    for (let i = 0; i < 16; i++) {
-      const cx = ((((i * 57 - camX * 0.18) % W) + W) % W);
-      const cy = 62 + ((i * 29) % 75);
-      const glow = 0.4 + 0.5 * Math.sin(t * 3 + i * 1.9);
-      ctx.fillStyle = i % 3 === 0 ? `rgba(125,245,255,${glow})` : i % 3 === 1 ? `rgba(218,130,255,${glow})` : `rgba(255,115,155,${glow})`;
-      ctx.fillRect(Math.round(cx), cy, 3, 6);
-      ctx.fillRect(Math.round(cx) - 2, cy + 2, 7, 2);
-    }
-  } else {
-    // Twinkling stars in Forest / Volcano embers / Sunset glow
-    if (biome === 'forest') {
-      for (let i = 0; i < 32; i++) {
-        const sx = (i * 43 + 11) % W;
-        const sy = 8 + ((i * 23) % 86);
-        const tw = Math.sin(t * 2.6 + i * 1.8) > 0.15;
-        ctx.fillStyle = tw ? '#eafcff' : '#6c98b5';
-        ctx.fillRect(sx, sy, tw ? 2 : 1, tw ? 2 : 1);
-      }
-    }
-
-    // Radiant Sun / Crescent Moon / Giant Twilight Sunset Disc
-    const sunX = biome === 'ruins' ? 236 : biome === 'dock' ? 278 : 264;
-    const sunY = biome === 'ruins' ? 104 : 52;
-    const r = biome === 'ruins' ? 26 : 14;
-    ctx.fillStyle = p.sunHalo;
-    ctx.beginPath();
-    ctx.arc(sunX, sunY, r * 2.1, 0, Math.PI * 2);
-    ctx.fill();
+  if (biome === 'forest' || biome === 'mine') {
     ctx.fillStyle = p.sunColor;
-    ctx.beginPath();
-    ctx.arc(sunX, sunY, r, 0, Math.PI * 2);
-    ctx.fill();
-    if (biome === 'forest') {
-      ctx.fillStyle = p.skyTop;
-      ctx.beginPath();
-      ctx.arc(sunX + 6, sunY - 4, r - 2, 0, Math.PI * 2);
-      ctx.fill();
+    for (let i = 0; i < 24; i++) {
+      const x = Math.round(wrap(i * 63 + 11 - camX * 0.045, VIEW_W));
+      const y = 11 + (i * 29) % 99;
+      const pulse = 0.56 + Math.sin(t * 2.6 + i * 1.8) * 0.28;
+      ctx.globalAlpha = pulse;
+      ctx.fillRect(x, y, 1, 1);
+      if (pulse > 0.79) ctx.fillRect(x - 1, y, 3, 1);
     }
-
-    // Layered volumetric diagonal God Rays (Sunbeams / Moonlight shafts!)
-    ctx.save();
-    ctx.fillStyle = p.godRayColor;
-    for (let i = 0; i < 4; i++) {
-      const rx = ((i * 115 + t * 4 - camX * 0.05) % (W + 120)) - 40;
-      ctx.beginPath();
-      ctx.moveTo(rx, 0);
-      ctx.lineTo(rx + 28, 0);
-      ctx.lineTo(rx - 32, H);
-      ctx.lineTo(rx - 66, H);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
-
-    // Sculpted fluffy Stardew pixel clouds
-    for (let i = 0; i < 6; i++) {
-      const baseW = 46 + (i % 3) * 18;
-      const spd = 2.8 + (i % 2) * 1.6;
-      const wrap = W + 90;
-      const cx = ((((i * 94 + t * spd - camX * 0.07) % wrap) + wrap) % wrap) - 45;
-      const cy = 22 + (i % 3) * 20;
-      const rx = Math.round(cx);
-      ctx.fillStyle = p.cloudShadow;
-      ctx.fillRect(rx + 4, cy + 7, baseW - 6, 6);
-      ctx.fillStyle = p.cloudLight;
-      ctx.fillRect(rx + 2, cy + 4, baseW - 4, 6);
-      ctx.fillRect(rx + 8, cy, baseW - 16, 6);
-      ctx.fillRect(rx + 14, cy - 3, Math.max(10, baseW - 30), 4);
-    }
-  }
-
-  // 3. Smooth organic pixel-contour Far Mountains / Distant Islands / Lava Falls (0.14x)
-  const farOff = camX * 0.14;
-  if (biome === 'dock') {
-    // Tropical sunlit sea horizon + distant islands + bobbing sailboats + seagulls!
-    const horizonY = 148;
-    ctx.fillStyle = '#2d93bd';
-    ctx.fillRect(0, horizonY, W, H - horizonY);
-    // Sparkling water reflection bands
-    for (let row = 0; row < 14; row++) {
-      const sy = horizonY + 3 + row * 5;
-      const shimmerX = Math.round((((row * 47 + t * 12 - camX * 0.2) % W) + W) % W);
-      ctx.fillStyle = row % 2 === 0 ? 'rgba(255,255,255,0.45)' : 'rgba(180,248,255,0.35)';
-      ctx.fillRect(shimmerX, sy, 18 + (row % 3) * 8, 1);
-    }
-    // Distant tropical volcanic islands
-    for (let x = 0; x < W; x += 2) {
-      const wx = x + farOff;
-      const island = Math.max(0, Math.sin(wx * 0.014) * 22 + Math.sin(wx * 0.031) * 9 - 8);
-      if (island > 0) {
-        ctx.fillStyle = p.farHill;
-        ctx.fillRect(x, Math.round(horizonY - island), 2, Math.ceil(island));
-      }
-    }
-    // Cute tiny sailboats on the sea horizon
-    for (let i = 0; i < 3; i++) {
-      const bx = Math.round((((i * 155 + t * 5 - camX * 0.18) % (W + 40)) + (W + 40)) % (W + 40) - 20);
-      const by = horizonY + 4 + Math.round(Math.sin(t * 2.5 + i) * 1.5);
-      ctx.fillStyle = '#7a4524';
-      ctx.fillRect(bx, by, 12, 3);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(bx + 5, by - 9, 2, 9);
-      ctx.fillRect(bx + 7, by - 7, 3, 6);
-      ctx.fillStyle = '#f25c54';
-      ctx.fillRect(bx + 3, by - 8, 2, 2);
-    }
-    // Soaring pixel seagulls
-    for (let i = 0; i < 4; i++) {
-      const gx = Math.round((((i * 118 + t * 18 - camX * 0.22) % (W + 40)) + (W + 40)) % (W + 40) - 20);
-      const gy = 38 + (i % 3) * 18 + Math.round(Math.sin(t * 4 + i) * 3);
-      const flap = Math.sin(t * 7 + i) > 0 ? -1 : 1;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(gx, gy, 2, 1);
-      ctx.fillRect(gx - 2, gy + flap, 2, 1);
-      ctx.fillRect(gx + 2, gy + flap, 2, 1);
-    }
+    ctx.globalAlpha = 1;
   } else {
-    // Organic curved mountain range silhouette (NO rigid sharp geometric triangles!)
-    for (let x = 0; x < W; x += 2) {
-      const wx = x + farOff;
-      const ridge =
-        Math.sin(wx * 0.011) * 26 +
-        Math.sin(wx * 0.025 + 1.4) * 14 +
-        Math.cos(wx * 0.048) * 6;
-      const peakY = Math.round(142 - ridge);
-      ctx.fillStyle = p.farHill;
-      ctx.fillRect(x, peakY, 2, H - peakY);
-      // Sunlit crest rim / snow highlight on upper peaks
-      if (peakY < 118 && (biome === 'farm' || biome === 'ruins')) {
-        ctx.fillStyle = biome === 'farm' ? '#dfeaf7' : '#f7b47c';
-        ctx.fillRect(x, peakY, 2, 4);
-      }
-      ctx.fillStyle = p.farHillShade;
-      ctx.fillRect(x, peakY + 12, 2, H - peakY);
+    for (let i = 0; i < 6; i++) {
+      const x = Math.round(wrap(i * 93 + t * (2.3 + i % 2) - camX * 0.07, VIEW_W + 100)) - 50;
+      const y = 29 + i % 3 * 28;
+      const w = 48 + i % 3 * 12;
+      ctx.globalAlpha = biome === 'volcano' ? 0.48 : 0.71;
+      ctx.fillStyle = p.cloudShadow;
+      ctx.fillRect(x + 4, y + 4, w - 8, 5);
+      ctx.fillStyle = p.cloudLight;
+      ctx.fillRect(x, y + 2, w, 3);
+      ctx.fillRect(x + 8, y - 1, w - 16, 4);
+      ctx.fillRect(x + 15, y - 4, w - 34, 4);
     }
+    ctx.globalAlpha = 1;
+  }
 
-    // Animated cascading glowing LAVA WATERFALLS in Volcano biome!
-    if (biome === 'volcano') {
-      for (let i = 0; i < 3; i++) {
-        const lx = Math.round((((i * 165 + 45 - farOff) % W) + W) % W);
-        ctx.fillStyle = '#e8481c';
-        ctx.fillRect(lx, 120, 12, H - 120);
-        ctx.fillStyle = '#ff9d2e';
-        ctx.fillRect(lx + 2, 120, 8, H - 120);
-        const streakY = Math.round((t * 48 + i * 37) % 80);
-        ctx.fillStyle = '#fff28c';
-        ctx.fillRect(lx + 4, 122 + streakY, 3, 14);
-        ctx.fillRect(lx + 6, 150 + ((streakY + 30) % 70), 2, 10);
-      }
+  drawSceneryStrip(ctx, far, camX * 0.14);
+  if (biome === 'dock') {
+    for (let i = 0; i < 20; i++) {
+      const x = Math.round(wrap(i * 89 + t * (5 + i % 4) - camX * 0.21, VIEW_W + 30)) - 15;
+      const y = 149 + i * 4;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(235,255,244,0.41)' : 'rgba(190,250,249,0.21)';
+      ctx.fillRect(x, y, 5 + i % 4 * 5, 1);
+    }
+    for (let i = 0; i < 3; i++) {
+      const x = Math.round(wrap(i * 155 + t * 5 - camX * 0.18, VIEW_W + 40)) - 20;
+      const y = 151 + Math.round(Math.sin(t * 2 + i) * 2);
+      ctx.fillStyle = '#72574f';
+      ctx.fillRect(x, y, 12, 2);
+      ctx.fillStyle = '#fff5d8';
+      ctx.fillRect(x + 5, y - 8, 2, 8);
+      ctx.fillRect(x + 7, y - 6, 3, 5);
+    }
+    for (let i = 0; i < 4; i++) {
+      const x = Math.round(wrap(i * 118 + t * 17 - camX * 0.22, VIEW_W + 30)) - 15;
+      const y = 48 + i % 3 * 18 + Math.round(Math.sin(t * 3 + i) * 4);
+      const wing = Math.sin(t * 7 + i) > 0 ? -1 : 1;
+      ctx.fillStyle = '#fff9e9';
+      ctx.fillRect(x, y, 2, 1);
+      ctx.fillRect(x - 2, y + wing, 2, 1);
+      ctx.fillRect(x + 2, y + wing, 2, 1);
+    }
+  } else if (biome === 'volcano') {
+    for (let i = 0; i < 3; i++) {
+      const x = Math.round(wrap(i * 167 + 50 - camX * 0.14, VIEW_W + 30)) - 15;
+      ctx.fillStyle = '#a84430';
+      ctx.fillRect(x, 129, 11, VIEW_H - 129);
+      ctx.fillStyle = '#e57941';
+      ctx.fillRect(x + 2, 130, 5, VIEW_H - 130);
+      ctx.fillStyle = '#ffbd62';
+      const streak = Math.floor((t * 43 + i * 37) % 88);
+      ctx.fillRect(x + 4, 132 + streak, 2, 11);
     }
   }
 
-  // 4. Rolling Midground Hills / Ancient Aqueducts / Mine Arches (0.30x)
-  const midOff = camX * 0.3;
-  if (biome === 'ruins') {
-    // Distant silhouetted stone aqueduct arches against the glowing sunset!
-    const archSpan = 48;
-    const startA = Math.floor(midOff / archSpan) - 1;
-    for (let idx = startA; idx < startA + 12; idx++) {
-      const ax = Math.round(idx * archSpan - midOff);
-      ctx.fillStyle = p.midHillShade;
-      ctx.fillRect(ax, 134, 10, 110);
-      ctx.fillRect(ax, 130, archSpan, 10);
-      ctx.fillStyle = p.midHill;
-      ctx.fillRect(ax, 130, archSpan, 3);
-    }
-  } else if (biome !== 'dock') {
-    for (let x = 0; x < W; x += 2) {
-      const wx = x + midOff;
-      const h = 166 + Math.sin(wx * 0.016) * 14 + Math.sin(wx * 0.039 + 0.8) * 6;
-      const iy = Math.round(h);
-      ctx.fillStyle = p.midHill;
-      ctx.fillRect(x, iy, 2, 8);
-      ctx.fillStyle = p.midHillShade;
-      ctx.fillRect(x, iy + 8, 2, H - iy);
-    }
+  drawSceneryStrip(ctx, mid, camX * 0.3, -Math.round(camY * 0.045));
+  ctx.fillStyle = p.godRayColor;
+  for (let i = 0; i < 4; i++) {
+    const x = Math.round(wrap(75 + i * 141 + t * 2 - camX * 0.05, VIEW_W + 130)) - 25;
+    const y = biome === 'mine' ? 15 : 0;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + 9 + (i % 2) * 7, y);
+    ctx.lineTo(x - 55, 186);
+    ctx.lineTo(x - 84 - (i % 2) * 9, 200);
+    ctx.closePath();
+    ctx.fill();
   }
+  drawSceneryStrip(ctx, near, camX * 0.54, -Math.round(camY * 0.10));
+}
 
-  // 5. Near Parallax Foliage / Rock Columns (0.52x)
-  if (biome !== 'dock') {
-    const span = 34;
-    const startIdx = Math.floor((camX * 0.52) / span) - 2;
-    for (let idx = startIdx; idx < startIdx + 17; idx++) {
-      const tx = Math.round(idx * span - camX * 0.52);
-      const hash = Math.abs(((idx * 73856093) ^ 19349663) % 97);
-      const th = 22 + (hash % 18);
-      const baseY = 196;
-      if (biome === 'forest') {
-        for (let r = 0; r < th; r += 3) {
-          const w = 4 + Math.round((r / th) * 18);
-          ctx.fillStyle = p.nearTree;
-          ctx.fillRect(tx - Math.floor(w / 2), baseY - th + r, w, 4);
-        }
-      } else if (biome === 'mine' || biome === 'volcano') {
-        ctx.fillStyle = p.nearTree;
-        ctx.fillRect(tx - 6, baseY - th - 12, 12, th + 60);
-        ctx.fillStyle = p.nearTreeHighlight;
-        ctx.fillRect(tx - 6, baseY - th - 12, 3, th + 60);
-      } else {
-        ctx.fillStyle = p.nearTree;
-        ctx.fillRect(tx - 11, baseY - th, 22, th + 54);
-        ctx.fillRect(tx - 14, baseY - th + 4, 28, th + 50);
-        ctx.fillStyle = p.nearTreeHighlight;
-        ctx.fillRect(tx - 9, baseY - th + 1, 14, 5);
+const TERRAIN_VARIANTS = 12;
+const terrainCache = new WeakMap<BiomePalette, HTMLCanvasElement>();
+
+function bakeTerrain(p: BiomePalette): HTMLCanvasElement {
+  const atlas = document.createElement('canvas');
+  atlas.width = TERRAIN_VARIANTS * TILE_SIZE;
+  atlas.height = 3 * TILE_SIZE;
+  const ctx = atlas.getContext('2d')!;
+  for (let i = 0; i < TERRAIN_VARIANTS; i++) {
+    const x = i * TILE_SIZE;
+    for (let depth = 0; depth < 2; depth++) {
+      const y = depth * TILE_SIZE;
+      ctx.fillStyle = depth ? p.dirtDark : p.dirtMid;
+      ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
+      ctx.fillStyle = depth ? p.dirtMid : p.dirtLight;
+      ctx.fillRect(x + (i * 3) % 8, y + 2 + i % 5, 5, 2);
+      ctx.fillRect(x + 8 + i % 3, y + 10 + i % 4, 3, 1);
+      ctx.fillStyle = depth ? p.dirtOutline : p.dirtDark;
+      ctx.fillRect(x + 2 + i % 4, y + 11, 4 + i % 3, 2);
+      ctx.fillRect(x + 11, y + i % 6 + 3, 2, 1);
+
+      if (i % 3 === 0) {
+        const px = x + 6 + i % 5;
+        ctx.fillStyle = p.dirtOutline;
+        ctx.fillRect(px - 1, y + 8, 5, 2);
+        ctx.fillStyle = p.pebble;
+        ctx.fillRect(px, y + 7, 3, 1);
+      } else if (i % 3 === 1) {
+        ctx.fillStyle = p.dirtOutline;
+        ctx.fillRect(x + 7, y + 7, 3, 1);
+        ctx.fillRect(x + 9, y + 8, 1, 2);
+        ctx.fillRect(x + 10, y + 9, 3, 1);
       }
     }
+
+    const y = 2 * TILE_SIZE;
+    ctx.fillStyle = p.brickDark;
+    ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
+    for (let row = 0; row < 2; row++) {
+      const by = y + 1 + row * 8;
+      const seam = 5 + (i * 3 + row * 5) % 6;
+      ctx.fillStyle = p.brickMid;
+      ctx.fillRect(x + 1, by, seam - 1, 6);
+      ctx.fillRect(x + seam + 1, by, 15 - seam, 6);
+      ctx.fillStyle = p.brickLight;
+      ctx.fillRect(x + 1, by, seam - 2, 1);
+      ctx.fillRect(x + seam + 1, by, 14 - seam, 1);
+      ctx.fillRect(x + 2 + i % 2, by + 3, 2, 1);
+    }
+    if (i % 3 === 1) {
+      ctx.fillStyle = p.brickDark;
+      ctx.fillRect(x + 10, y + 10, 3, 1);
+      ctx.fillRect(x + 12, y + 11, 1, 3);
+    }
   }
+  return atlas;
+}
+
+export function drawTerrainTile(
+  ctx: CanvasRenderingContext2D,
+  biome: BiomeId,
+  p: BiomePalette,
+  tile: TileType.Ground | TileType.Brick,
+  x: number,
+  y: number,
+  ty: number,
+  hash: number,
+  top: boolean,
+  left: boolean,
+  right: boolean,
+  underside: boolean
+): void {
+  let atlas = terrainCache.get(p);
+  if (!atlas) {
+    atlas = bakeTerrain(p);
+    terrainCache.set(p, atlas);
+  }
+  const row = tile === TileType.Brick ? 2 : ty >= 18 ? 1 : 0;
+  ctx.drawImage(atlas, hash % TERRAIN_VARIANTS * TILE_SIZE, row * TILE_SIZE, TILE_SIZE, TILE_SIZE,
+    x, y, TILE_SIZE, TILE_SIZE);
+
+  if (left || right || underside) {
+    ctx.fillStyle = tile === TileType.Brick ? p.brickDark : p.dirtOutline;
+    if (left) ctx.fillRect(x, y, 1, TILE_SIZE);
+    if (right) ctx.fillRect(x + 15, y, 1, TILE_SIZE);
+    if (underside) ctx.fillRect(x, y + 15, TILE_SIZE, 1);
+    if (left) {
+      ctx.fillStyle = tile === TileType.Brick ? p.brickLight : p.dirtLight;
+      ctx.fillRect(x + 1, y + 5, 1, 9 - hash % 4);
+    }
+  }
+  if (underside && hash % 5 === 0 && (biome === 'farm' || biome === 'forest' || biome === 'ruins')) {
+    const vx = x + 4 + hash % 7;
+    ctx.fillStyle = p.grassShade;
+    ctx.fillRect(vx, y + 15, 2, 6 + hash % 3);
+    ctx.fillStyle = p.grassMid;
+    ctx.fillRect(vx - 2, y + 17, 2, 2);
+    ctx.fillRect(vx + 2, y + 19, 2, 2);
+  }
+  if (!top) return;
+
+  const sand = biome === 'dock';
+  const snow = biome === 'farm' && ty < 8;
+  const ledge = tile === TileType.Brick;
+  const leftLip = left ? 1 : 0;
+  const rightLip = right ? 1 : 0;
+  ctx.fillStyle = snow ? '#81acc0' : p.grassShade;
+  ctx.fillRect(x - leftLip, y + 1, TILE_SIZE + leftLip + rightLip, ledge ? 3 : 5);
+  ctx.fillStyle = snow ? '#c3dee6' : p.grassMid;
+  ctx.fillRect(x - leftLip, y + 1, TILE_SIZE + leftLip + rightLip, ledge ? 2 : 4);
+  ctx.fillStyle = snow ? '#f6fbf4' : p.grassTop;
+  ctx.fillRect(x, y, TILE_SIZE, 2);
+  ctx.fillRect(x + 2 + hash % 5, y + 2, 4, 1);
+
+  const featureX = x + 3 + hash % 8;
+  ctx.fillStyle = snow ? '#b7d6e3' : p.grassShade;
+  ctx.fillRect(featureX, y + (ledge ? 3 : 5), 2 + hash % 3, ledge ? 2 : 2 + hash % 3);
+  if (!ledge) ctx.fillRect(x + 12, y + 5, 2, 1 + (hash >> 2) % 3);
+
+  if (snow || sand || biome === 'mine' || biome === 'volcano') {
+    if (hash % 4 === 1) {
+      ctx.fillStyle = snow ? '#ffffff' : p.pebble;
+      ctx.fillRect(featureX - 1, y, 3, 1);
+      ctx.fillRect(featureX, y - 1, 1, 1);
+    }
+  } else if (hash % 4 === 0) {
+    ctx.fillStyle = p.grassShade;
+    ctx.fillRect(featureX, y - 3, 1, 4);
+    ctx.fillStyle = p.grassMid;
+    ctx.fillRect(featureX + 1, y - 1, 2, 1);
+    if (hash % 12 === 0) {
+      ctx.fillStyle = BIOME_ATMOSPHERE[biome].accent;
+      ctx.fillRect(featureX - 1, y - 4, 3, 2);
+      ctx.fillStyle = '#fff2bb';
+      ctx.fillRect(featureX, y - 4, 1, 1);
+    }
+  }
+}
+
+export function drawWaterTile(
+  ctx: CanvasRenderingContext2D,
+  p: BiomePalette,
+  x: number,
+  y: number,
+  tx: number,
+  hash: number,
+  t: number,
+  surface: boolean,
+  leftBank: boolean,
+  rightBank: boolean
+): void {
+  ctx.fillStyle = p.waterDeep;
+  if (!surface) {
+    ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
+    const ripple = Math.floor(wrap(t * 7 + hash, 11));
+    ctx.globalAlpha = 0.42;
+    ctx.fillStyle = p.waterMid;
+    ctx.fillRect(x + ripple, y + 3 + hash % 8, 5, 1);
+    ctx.globalAlpha = 1;
+    return;
+  }
+
+  const wave = Math.round(Math.sin(t * 3.4 + tx * 0.71));
+  const lip = y + 1 + wave;
+  ctx.fillRect(x, lip, TILE_SIZE, y + TILE_SIZE - lip);
+  ctx.fillStyle = p.waterMid;
+  ctx.fillRect(x, lip + 1, TILE_SIZE, 6);
+  ctx.fillStyle = p.waterTop;
+  ctx.fillRect(x, lip, TILE_SIZE, 1);
+  const glint = Math.floor(wrap(t * 15 + tx * 9, 12));
+  ctx.globalAlpha = 0.46 + Math.sin(t * 4 + tx) * 0.18;
+  ctx.fillRect(x + glint, lip + 3, 5, 1);
+  ctx.fillRect(x + (glint + 6) % 13, lip + 8 + hash % 3, 3, 1);
+  ctx.globalAlpha = 1;
+  if (leftBank || rightBank) {
+    const foam = 3 + Math.round((Math.sin(t * 4 + tx) + 1) * 1.5);
+    ctx.fillStyle = '#e9fff7';
+    if (leftBank) {
+      ctx.fillRect(x, lip + 1, foam, 1);
+      ctx.fillRect(x + 1, lip + 3, 2, 1);
+    }
+    if (rightBank) {
+      ctx.fillRect(x + TILE_SIZE - foam, lip + 1, foam, 1);
+      ctx.fillRect(x + TILE_SIZE - 3, lip + 3, 2, 1);
+    }
+  }
+}
+
+const PROP_FOOTPRINT: Partial<Record<LevelProp['kind'], number>> = {
+  farmhouse: 86, mailbox: 14, signpost: 16, lantern: 16, campfire: 20,
+  anvil_station: 34, jett_nest: 34, xiaojing_stall: 48, jukebox: 28,
+  trophy_board: 36, boss_rush_pillar: 30, departure_gate: 42, soup_pot: 26,
+};
+
+export function drawBiomePropShadow(
+  ctx: CanvasRenderingContext2D, prop: LevelProp, camX: number, camY: number
+): void {
+  const width = PROP_FOOTPRINT[prop.kind];
+  if (width === undefined) return;
+  const x = prop.x - camX;
+  const y = prop.y - camY;
+  if (x < -width - 4 || x > VIEW_W + 4 || y < -4 || y > VIEW_H + 4) return;
+  drawContactShadow(ctx, x + width / 2, y + 1, width + 4);
+}
+
+const vignetteCache: Partial<Record<BiomeId, HTMLCanvasElement>> = {};
+
+export function drawBiomeVignette(ctx: CanvasRenderingContext2D, biome: BiomeId): void {
+  let vignette = vignetteCache[biome];
+  if (!vignette) {
+    const mask = sceneryLayer(VIEW_W);
+    const falloff = mask.createRadialGradient(VIEW_W / 2, VIEW_H / 2, 94, VIEW_W / 2, VIEW_H / 2, 247);
+    falloff.addColorStop(0, 'transparent');
+    falloff.addColorStop(0.43, 'transparent');
+    falloff.addColorStop(1, BIOME_ATMOSPHERE[biome].edge);
+    mask.fillStyle = falloff;
+    mask.fillRect(0, 0, VIEW_W, VIEW_H);
+    vignette = vignetteCache[biome] = mask.canvas;
+  }
+  ctx.drawImage(vignette, 0, 0);
 }
 
 export function drawBiomeProp(
@@ -435,6 +690,30 @@ export function drawBiomeProp(
       break;
     }
 
+    case 'pier_railing': {
+      ctx.fillStyle = '#493944';
+      ctx.fillRect(x, y - 6, 64, 6);
+      ctx.fillStyle = '#a76a47';
+      ctx.fillRect(x, y - 6, 64, 2);
+      for (let i = 0; i < 4; i++) {
+        const postX = x + i * 20;
+        ctx.fillStyle = '#503644';
+        ctx.fillRect(postX, y - 22, 5, 22);
+        ctx.fillStyle = '#b9875e';
+        ctx.fillRect(postX + 1, y - 23, 3, 21);
+        ctx.fillStyle = '#f0cf9c';
+        ctx.fillRect(postX - 1, y - 17, 7, 2);
+        if (i === 3) continue;
+        drawPixelLine(ctx, postX + 3, y - 15, postX + 13, y - 12, '#aa7656', 2);
+        drawPixelLine(ctx, postX + 13, y - 12, postX + 21, y - 15, '#aa7656', 2);
+        const flutter = Math.sin(t * 6 - i) > 0 ? 1 : 0;
+        ctx.fillStyle = i === 1 ? '#e0ad61' : '#3a9c98';
+        ctx.fillRect(postX + 10, y - 12, 6, 4 + flutter);
+        ctx.fillRect(postX + 12, y - 8, 3, 2 + flutter);
+      }
+      break;
+    }
+
     case 'crystal_cluster': {
       // Glittering multi-colored mine crystal formation!
       const pulse = 0.2 + Math.sin(t * 4 + prop.x) * 0.1;
@@ -453,6 +732,26 @@ export function drawBiomeProp(
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(x + 6, y - 19, 2, 6);
       ctx.fillRect(x + 14, y - 13, 2, 4);
+      break;
+    }
+
+    case 'crystal_seam': {
+      const cx = x + 8;
+      const pulse = 0.16 + 0.05 * Math.sin(t * 4 + prop.x);
+      drawPixelGlow(ctx, cx, y - 3, 34, 'mint', pulse);
+
+      ctx.fillStyle = '#232d42';
+      ctx.fillRect(cx - 32, y - 2, 64, 2);
+      ctx.fillRect(cx - 19, y - 5, 38, 4);
+      ctx.fillRect(cx - 7, y - 8, 13, 4);
+      drawPixelLine(ctx, cx - 31, y - 2, cx - 18, y - 2, '#54aeaa');
+      drawPixelLine(ctx, cx - 18, y - 2, cx - 9, y - 6, '#88edd4');
+      drawPixelLine(ctx, cx - 9, y - 6, cx + 3, y - 3, '#cbffe7', 2);
+      drawPixelLine(ctx, cx + 3, y - 3, cx + 12, y - 7, '#79d5c7');
+      drawPixelLine(ctx, cx + 12, y - 7, cx + 21, y - 2, '#88edd4');
+      drawPixelLine(ctx, cx + 21, y - 2, cx + 30, y - 2, '#54aeaa');
+      drawPixelLine(ctx, cx + 1, y - 4, cx + 5, y - 10, '#78bbae');
+      drawPixelLine(ctx, cx - 12, y - 5, cx - 17, y - 9, '#70c5bc');
       break;
     }
 
@@ -484,6 +783,46 @@ export function drawBiomeProp(
       ctx.fillRect(x + 10, y - 28, 3, 2);
       ctx.fillStyle = '#ffe56b';
       ctx.fillRect(x + 8, y - 34 + Math.round(Math.sin(t * 5) * 2), 2, 8);
+      break;
+    }
+
+    case 'vent_grate': {
+      ctx.fillStyle = '#302035';
+      ctx.fillRect(x, y - 5, 48, 5);
+      ctx.fillStyle = '#a46268';
+      ctx.fillRect(x + 1, y - 6, 46, 2);
+      ctx.fillStyle = '#ffbc72';
+      ctx.fillRect(x + 3, y - 4, 42, 2);
+      ctx.fillStyle = '#493040';
+      for (let dx = 5; dx < 45; dx += 7) ctx.fillRect(x + dx, y - 5, 3, 4);
+      for (let i = 0; i < 6; i++) {
+        const life = (t * 0.8 + i * 0.17) % 1;
+        const px = x + 5 + i * 7 + Math.round(Math.sin(t * 3 + i) * 2);
+        ctx.fillStyle = `rgba(255, 191, 127, ${(1 - life) * 0.72})`;
+        ctx.fillRect(px, y - 8 - Math.round(life * 28), 2, i % 2 + 1);
+      }
+      break;
+    }
+
+    case 'soup_pot': {
+      ctx.fillStyle = '#59393a';
+      ctx.fillRect(x + 1, y - 3, 23, 3);
+      ctx.fillStyle = '#552c38';
+      ctx.fillRect(x, y - 13, 24, 4);
+      ctx.fillRect(x + 3, y - 11, 18, 9);
+      ctx.fillStyle = '#b06353';
+      ctx.fillRect(x + 4, y - 11, 16, 7);
+      ctx.fillStyle = '#ffcc85';
+      ctx.fillRect(x + 4, y - 14, 16, 3);
+      ctx.fillStyle = '#ffe7ab';
+      ctx.fillRect(x + 7, y - 13, 8, 1);
+      drawPixelLine(ctx, x + 14, y - 13, x + 20, y - 20, '#7d4a47', 2);
+      for (let i = 0; i < 3; i++) {
+        const life = (t * 0.8 + i / 3) % 1;
+        const px = x + 7 + i * 4 + Math.round(Math.sin(life * 6 + i) * 2);
+        ctx.fillStyle = `rgba(255, 242, 214, ${(1 - life) * 0.8})`;
+        ctx.fillRect(px, y - 18 - Math.round(life * 16), 2 + i % 2, 3);
+      }
       break;
     }
 
@@ -634,6 +973,27 @@ export function drawBiomeProp(
       ctx.fillRect(x + 8, y - 38, 4, 3);
       ctx.fillRect(x + 18, y - 41, 4, 3);
       ctx.fillRect(x + 22, y - 34, 4, 3);
+      break;
+    }
+
+    case 'firefly_lantern': {
+      ctx.fillStyle = '#27283f';
+      ctx.fillRect(x + 7, y - 13, 4, 13);
+      ctx.fillRect(x + 2, y - 17, 14, 5);
+      ctx.fillStyle = '#6b6689';
+      ctx.fillRect(x + 8, y - 12, 2, 12);
+      ctx.fillRect(x + 4, y - 18, 10, 2);
+      ctx.fillStyle = '#6cddb3';
+      ctx.fillRect(x + 4, y - 15, 10, 3);
+      ctx.fillStyle = '#dafde0';
+      ctx.fillRect(x + 6, y - 14, 6, 2);
+      for (let i = 0; i < 4; i++) {
+        const phase = t * (1.1 + i * 0.2) + i * 2 + prop.x * 0.04;
+        const flyX = Math.round(x + 9 + Math.cos(phase) * (11 + i * 2));
+        const flyY = Math.round(y - 18 + Math.sin(phase * 1.35) * (6 + i * 2));
+        ctx.fillStyle = i % 2 === 0 ? '#c9faca' : '#f5de9e';
+        ctx.fillRect(flyX, flyY, i % 2 + 1, 2);
+      }
       break;
     }
 
@@ -869,47 +1229,47 @@ export function drawBiomeProp(
   }
 }
 
+const MOTE_MOTION = {
+  farm: { count: 16, dx: 12, dy: 9, alpha: 0.58 },
+  dock: { count: 16, dx: -29, dy: -5, alpha: 0.52 },
+  forest: { count: 24, dx: 6, dy: -3, alpha: 0.76 },
+  mine: { count: 16, dx: 5, dy: 3, alpha: 0.64 },
+  volcano: { count: 24, dx: 13, dy: -27, alpha: 0.74 },
+  ruins: { count: 18, dx: -16, dy: 11, alpha: 0.58 },
+} satisfies Record<BiomeId, { count: number; dx: number; dy: number; alpha: number }>;
+
 export function drawBiomeWeather(
   ctx: CanvasRenderingContext2D,
   biome: BiomeId,
   camX: number,
-  t: number
+  t: number,
+  camY = 0
 ): void {
-  if (biome === 'forest') {
-    // Gentle diagonal bioluminescent twilight drizzle!
-    ctx.fillStyle = 'rgba(150, 245, 255, 0.32)';
-    for (let i = 0; i < 22; i++) {
-      const rx = ((((i * 37 - t * 48 - camX * 0.5) % WORLD_VIEW_W) + WORLD_VIEW_W) % WORLD_VIEW_W);
-      const ry = ((((i * 29 + t * 145) % WORLD_VIEW_H) + WORLD_VIEW_H) % WORLD_VIEW_H);
-      ctx.fillRect(Math.round(rx), Math.round(ry), 1, 7);
-    }
-  } else if (biome === 'dock') {
-    // Soft sea-breeze air ribbons sweeping across the sunny beach!
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
-    for (let i = 0; i < 8; i++) {
-      const wx = ((((i * 73 - t * 65 - camX * 0.4) % WORLD_VIEW_W) + WORLD_VIEW_W) % WORLD_VIEW_W);
-      const wy = 42 + ((i * 23) % 130) + Math.sin(t * 2 + i) * 6;
-      ctx.fillRect(Math.round(wx), Math.round(wy), 14, 1);
-    }
-  } else if (biome === 'volcano') {
-    // Rising volcanic ash & glowing embers!
-    for (let i = 0; i < 18; i++) {
-      const ax = ((((i * 41 + Math.sin(t * 2 + i) * 16 - camX * 0.6) % WORLD_VIEW_W) + WORLD_VIEW_W) % WORLD_VIEW_W);
-      const ay = ((((i * 31 - t * 38) % WORLD_VIEW_H) + WORLD_VIEW_H) % WORLD_VIEW_H);
-      ctx.fillStyle = i % 3 === 0 ? 'rgba(255, 196, 82, 0.72)' : 'rgba(64, 34, 34, 0.45)';
-      ctx.fillRect(Math.round(ax), Math.round(ay), 2, 2);
-    }
-  } else if (biome === 'mine') {
-    // Twinkling subterranean crystal prism glints!
-    for (let i = 0; i < 12; i++) {
-      const gx = ((((i * 59 - camX * 0.35) % WORLD_VIEW_W) + WORLD_VIEW_W) % WORLD_VIEW_W);
-      const gy = 26 + ((i * 37) % 150);
-      const twinkle = Math.sin(t * 5 + i * 1.9);
-      if (twinkle > 0.55) {
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(140, 245, 255, 0.75)' : 'rgba(220, 150, 255, 0.75)';
-        ctx.fillRect(Math.round(gx) - 2, Math.round(gy), 5, 1);
-        ctx.fillRect(Math.round(gx), Math.round(gy) - 2, 1, 5);
+  const { count, dx, dy, alpha } = MOTE_MOTION[biome];
+  const colors = BIOME_PALETTES[biome].moteColors;
+  ctx.save();
+  for (let i = 0; i < count; i++) {
+    const phase = t * (0.65 + i % 4 * 0.21) + i * 2.13;
+    const depth = i % 3 === 0 ? 0.82 : 0.46;
+    const x = Math.round(wrap(i * 83 + t * dx + Math.sin(phase) * 9 - camX * depth, VIEW_W + 12)) - 6;
+    const y = Math.round(wrap(i * 41 + t * dy + Math.cos(phase) * 7 - camY * depth, VIEW_H + 12)) - 6;
+    const pulse = 0.53 + 0.42 * Math.sin(2.3 * phase);
+    ctx.globalAlpha = alpha * pulse;
+    ctx.fillStyle = colors[i % colors.length];
+    if (biome === 'forest' || biome === 'mine' || biome === 'volcano') {
+      ctx.fillRect(x, y, 2, biome === 'volcano' ? 2 + i % 2 : 1);
+      if (pulse > 0.7 && i % 2 === 0) {
+        ctx.globalAlpha *= 0.35;
+        ctx.fillRect(x - 1, y - 1, 4, 3);
+        if (biome === 'mine') ctx.fillRect(x, y - 2, 1, 5);
       }
+    } else if (biome === 'dock') {
+      ctx.fillRect(x, y, 2 + i % 4, 1);
+      if (pulse > 0.7) ctx.fillRect(x + 2, y - 1, 1, 1);
+    } else {
+      ctx.fillRect(x, y, 2, 1);
+      ctx.fillRect(x + (Math.sin(phase * 3) > 0 ? 1 : -1), y + 1, 2, 1);
     }
   }
+  ctx.restore();
 }

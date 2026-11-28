@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { applyBlessingChoice } from '../src/game/blessings';
-import { BOSS_RUSH_WAVES } from '../src/game/bossRush';
-import { damageEnemy, getActiveWeapon } from '../src/game/combat';
+import { BOSS_RUSH_WAVES, spawnBossRushWave } from '../src/game/bossRush';
+import { damageEnemy, damagePlayer, getActiveWeapon } from '../src/game/combat';
+import { createEnemy } from '../src/game/enemies';
 import {
   createGameState,
+  createTitleState,
   enterHomestead,
   extractProgress,
   startBossRush,
@@ -19,8 +21,9 @@ import {
   paintAtTile,
 } from '../src/game/levelEditor';
 import { ALL_LEVELS } from '../src/game/levels';
+import { createDefaultSaveData } from '../src/game/saveSystem';
 import { ALL_CLUE_IDS } from '../src/game/story';
-import { InputSnapshot, TILE_SIZE, TileType } from '../src/game/types';
+import { EnemyState, GameAudioEvents, InputSnapshot, PLAYER_SPEED, TILE_SIZE, TileType } from '../src/game/types';
 
 function emptyInput(overrides: Partial<InputSnapshot> = {}): InputSnapshot {
   return {
@@ -52,7 +55,7 @@ function stepFrames(
   frames: number,
   inputFactory: (i: number) => InputSnapshot = () => emptyInput()
 ) {
-  let combined: Record<string, boolean> = {};
+  let combined: GameAudioEvents = {};
   for (let i = 0; i < frames; i++) {
     const events = stepGame(state, inputFactory(i), 1 / 60);
     combined = { ...combined, ...events };
@@ -61,7 +64,7 @@ function stepFrames(
 }
 
 describe('《蛋蛋闯关记》v5.0 终极完全版全面测试', () => {
-  it('具备 6 大加长独立关卡（每关 2 篝火 + 1 线索），并支持跨关自由选关保留进度', () => {
+  it('具备 6 个独立关卡（每关至少 2 处篝火和 1 条线索），并支持跨关自由选关保留进度', () => {
     expect(ALL_LEVELS.length).toBe(6);
     expect(ALL_LEVELS.map((l) => l.biome)).toEqual([
       'farm',
@@ -75,7 +78,7 @@ describe('《蛋蛋闯关记》v5.0 终极完全版全面测试', () => {
     const seenClues = new Set<string>();
     for (const lvl of ALL_LEVELS) {
       expect(lvl.widthTiles).toBeGreaterThanOrEqual(230);
-      expect(lvl.checkpoints.length).toBe(2);
+      expect(lvl.checkpoints.length).toBeGreaterThanOrEqual(2);
       expect(lvl.clues.length).toBe(1);
       seenClues.add(lvl.clues[0].clueId);
     }
@@ -89,6 +92,262 @@ describe('《蛋蛋闯关记》v5.0 终极完全版全面测试', () => {
     const s2 = startNewGame(1, false, carry);
     expect(s2.player.clues).toContain('straw_hat');
     expect(s2.player.weapons).toEqual(['sword', 'slingshot']);
+  });
+
+  it.each([0, 1, 2, 3, 4])('故事关卡 %i 必须击败守关 Boss 才能拿线索通关', (index) => {
+    const state = startNewGame(index, false);
+    const clue = state.cluesOnMap[0];
+    const boss = state.enemies.find((enemy) => enemy.kind === state.level.stageBossKind)!;
+    state.player.x = clue.x;
+    state.player.y = clue.y;
+    stepFrames(state, 2);
+    expect(state.bossTriggered).toBe(true);
+    expect(clue.collected).toBe(false);
+    expect(state.dialogueQueue).toHaveLength(0);
+
+    boss.state = boss.kind === 'boss_crab' ? 'staggered' : 'recover';
+    damageEnemy(state, boss, 120, 1, null, {});
+    if (state.blessingChoices.length) applyBlessingChoice(state, 0, {});
+    const coinsAfterBoss = state.player.coins;
+    const clearsBeforeClue = state.saveData.stats.stagesCleared;
+    stepFrames(state, 16);
+    expect(state.player.clues).toContain(clue.clueId);
+    expect(clue.collected).toBe(true);
+    expect(state.saveData.stats.stagesCleared).toBe(clearsBeforeClue + 1);
+    expect(state.player.coins).toBeGreaterThan(coinsAfterBoss);
+    stepFrames(state, 20, () => emptyInput({ confirmPressed: true }));
+    expect(state.mode).toBe('stage_clear');
+
+    const replay = startNewGame(index, false, extractProgress(state));
+    const replayClue = replay.cluesOnMap[0];
+    const replayBoss = replay.enemies.find((enemy) => enemy.kind === replay.level.stageBossKind)!;
+    const replayClears = replay.saveData.stats.stagesCleared;
+    replay.player.x = replayClue.x;
+    replay.player.y = replayClue.y;
+    stepFrames(replay, 2);
+    expect(replayClue.collected).toBe(false);
+    replayBoss.state = replayBoss.kind === 'boss_crab' ? 'staggered' : 'recover';
+    damageEnemy(replay, replayBoss, 120, 1, null, {});
+    if (replay.blessingChoices.length) applyBlessingChoice(replay, 0, {});
+    const replayCoins = replay.player.coins;
+    stepFrames(replay, 36, () => emptyInput({ confirmPressed: true }));
+    expect(replay.mode).toBe('stage_clear');
+    expect(replay.player.clues.filter((id) => id === clue.clueId)).toHaveLength(1);
+    expect(replay.player.coins).toBe(replayCoins);
+    expect(replay.saveData.stats.stagesCleared).toBe(replayClears);
+  });
+
+  it('稻草人提前亮出冲锋方向和南瓜落点，收招时解除护甲', () => {
+    const state = startNewGame(0, false);
+    const boss = state.enemies.find((enemy) => enemy.kind === 'boss_scarecrow')!;
+    state.enemies = [boss];
+    state.bossTriggered = true;
+    state.player.x = boss.x - 80;
+    state.player.y = 16 * TILE_SIZE - state.player.h;
+    boss.stateTimer = 0;
+    expect(stepGame(state, emptyInput(), 1 / 60).scarecrowWindup).toBe('charge');
+    expect(boss.facing).toBe(-1);
+    state.player.x = boss.x + 60;
+    damageEnemy(state, boss, 6, 1, null, {});
+    expect(boss.hp).toBe(boss.maxHp);
+    stepFrames(state, 47);
+    expect(boss.state).toBe('charge');
+    expect(boss.vx).toBeLessThan(0);
+    stepFrames(state, 48);
+    expect(boss.state).toBe('recover');
+    damageEnemy(state, boss, 6, 1, null, {});
+    expect(boss.hp).toBe(boss.maxHp - 6);
+
+    const events = stepFrames(state, 111);
+    expect(events.scarecrowWindup).toBe('toss');
+    const attack = boss.scarecrowAttack;
+    expect(attack?.kind).toBe('toss');
+    if (attack?.kind !== 'toss') throw new Error('Expected a pumpkin windup');
+    expect(attack.landings).toHaveLength(3);
+    state.player.x -= 64;
+    stepFrames(state, 46);
+    expect(state.projectiles.filter((p) => p.kind === 'enemy_pumpkin').map((p) => p.x))
+      .toEqual(attack.landings.map((target) => target.x));
+  });
+
+  it('站到农场邮箱旁可以读信，读完回到第一关', () => {
+    const state = startNewGame(0, false);
+    const mailbox = state.level.props.find((prop) => prop.kind === 'mailbox')!;
+    state.player.x = mailbox.x;
+    state.player.y = mailbox.y - state.player.h;
+    stepGame(state, emptyInput({ interactPressed: true }), 1 / 60);
+    expect(state.dialogueQueue[0].speaker).toBe('letter');
+    stepFrames(state, 8, () => emptyInput({ confirmPressed: true }));
+    expect(state.dialogueQueue).toHaveLength(0);
+    expect(state.mode).toBe('playing');
+  });
+
+  it('蟹船长挡住正面攻击，背后受击，反弹它的浪可以打歪钳盾', () => {
+    const state = startNewGame(1, false);
+    const captain = state.enemies.find((enemy) => enemy.kind === 'boss_crab')!;
+    const { player } = state;
+    state.enemies = [captain];
+    state.bossTriggered = true;
+    player.x = captain.x - 110;
+    player.y = 16 * TILE_SIZE - player.h;
+    expect(damageEnemy(state, captain, 4, 1, null, {})).toBe(false);
+    expect(captain.hp).toBe(captain.maxHp);
+    expect(damageEnemy(state, captain, 4, -1, null, {})).toBe(true);
+    expect(captain.hp).toBe(captain.maxHp - 4);
+
+    stepFrames(state, 12);
+    captain.stateTimer = 0;
+    const warning = stepGame(state, emptyInput(), 1 / 60);
+    expect(warning.captainWindup).toBe('slam');
+    const attack = captain.captainAttack;
+    if (attack?.kind !== 'slam') throw new Error('Expected a slam warning');
+    expect(attack.landingY).toBe(16 * TILE_SIZE);
+    const left = state.level.bossArenaStartTileX! * TILE_SIZE;
+    player.x = left;
+    const waves = () => state.projectiles.filter((p) => p.kind === 'sea_wave');
+    for (let frame = 0; frame < 120 && waves().length === 0; frame++) {
+      stepGame(state, emptyInput(), 1 / 60);
+    }
+    expect(Math.abs(captain.x + captain.w / 2 - attack.landingX)).toBeLessThan(6);
+    expect(waves()).toHaveLength(2);
+
+    const leftWave = waves().find((p) => p.vx < 0)!;
+    player.x = leftWave.x - 42;
+    player.y = 16 * TILE_SIZE - player.h;
+    player.facing = 1;
+    const events = stepFrames(state, 40, (i) => emptyInput({ attackPressed: i % 6 === 0 }));
+    expect(events.deflect).toBe(true);
+    expect(events.captainStagger).toBe(true);
+    expect(captain.state).toBe('staggered');
+    expect(captain.hp).toBeLessThanOrEqual(captain.maxHp - 8);
+    expect(damageEnemy(state, captain, 4, 1, null, {})).toBe(true);
+  });
+
+  it.each([
+    { stayOnPlatform: false, floorHurts: true, canopyHurts: false },
+    { stayOnPlatform: true, floorHurts: false, canopyHurts: true },
+  ])('孢子切换高度，落脚位置会改变能否躲开攻击 $stayOnPlatform', (scenario) => {
+    const state = startNewGame(2, false);
+    const queen = state.enemies.find((enemy) => enemy.kind === 'boss_mushroom')!;
+    state.enemies = [queen];
+    state.bossTriggered = true;
+    queen.stateTimer = 0;
+    const platform = scenario.stayOnPlatform ? 13 : 16;
+    state.player.x = 214 * TILE_SIZE;
+    state.player.y = platform * TILE_SIZE - state.player.h;
+    const floor = stepGame(state, emptyInput(), 1 / 60);
+    expect(floor.queenWindup).toBe('floor');
+    expect(state.projectiles).toHaveLength(0);
+    const floorEvents = stepFrames(state, 160);
+    expect(Boolean(floorEvents.playerHurt)).toBe(scenario.floorHurts);
+
+    let canopyWarning: GameAudioEvents = {};
+    for (let frame = 0; frame < 140 && !canopyWarning.queenWindup; frame++) {
+      canopyWarning = stepGame(state, emptyInput(), 1 / 60);
+    }
+    expect(canopyWarning.queenWindup).toBe('canopy');
+    state.player.x = 214 * TILE_SIZE;
+    state.player.y = platform * TILE_SIZE - state.player.h;
+    state.player.vx = 0;
+    state.player.vy = 0;
+    const canopyEvents = stepFrames(state, 192);
+    expect(Boolean(canopyEvents.playerHurt)).toBe(scenario.canopyHurts);
+  });
+
+  it('傀儡等到入场后才锁定重落点，诱导砸中裂晶会延长反击时间', () => {
+    const state = startNewGame(3, false);
+    const golem = state.enemies.find((enemy) => enemy.kind === 'rock_golem')!;
+    const seam = state.level.props.find((prop) => prop.kind === 'crystal_seam')!;
+    state.enemies = [golem];
+    state.cat.assistCooldown = 40;
+    const { player } = state;
+    const golemSpawnX = golem.x;
+    player.x = 189 * TILE_SIZE;
+    player.y = 16 * TILE_SIZE - player.h;
+    stepFrames(state, 125);
+    expect(golem.x).toBe(golemSpawnX);
+    expect(state.projectiles).toHaveLength(0);
+    expect(damageEnemy(state, golem, 4, 1, null, {})).toBe(false);
+
+    player.x = seam.x + 8 - player.w / 2;
+    const entry = stepGame(state, emptyInput(), 1 / 60);
+    expect(entry.bossIntro).toBe(true);
+    expect(state.checkpoints.find((cp) => cp.id === state.lastCheckpointId)?.tileX).toBe(188);
+    stepFrames(state, 68);
+    expect(golem.golemAttack).toBeUndefined();
+    for (let frame = 0; frame < 110 && !golem.golemAttack; frame++) {
+      stepGame(state, emptyInput(), 1 / 60);
+    }
+
+    const attack = golem.golemAttack;
+    if (attack?.kind !== 'slam') throw new Error('Expected the first slam warning');
+    expect(attack.impact).toEqual({ x: seam.x + 8, y: seam.y });
+    expect(attack.onSeam).toBe(true);
+    expect(damageEnemy(state, golem, 4, 1, null, {})).toBe(true);
+    expect(golem.hp).toBe(golem.maxHp - 1);
+    player.x += 112;
+    state.cameraY = 104;
+    let impact: GameAudioEvents = {};
+    for (let frame = 0; frame < 105 && !impact.golemSeam; frame++) {
+      impact = stepGame(state, emptyInput(), 1 / 60);
+    }
+    expect(impact.golemSeam).toBe(true);
+    expect(golem.state).toBe('staggered');
+    expect(golem.stateTimer).toBeGreaterThan(2);
+    expect(Math.abs(golem.x + golem.w / 2 - attack.impact.x)).toBeLessThan(8);
+    expect(state.projectiles.some((p) => p.kind === 'stalactite')).toBe(false);
+    damageEnemy(state, golem, 4, 1, null, {});
+    expect(golem.hp).toBe(golem.maxHp - 8);
+  });
+
+  it('普通重落让落石沿预警位置下坠，移动角色或镜头不会带偏落点', () => {
+    const state = startNewGame(3, false);
+    const golem = state.enemies.find((enemy) => enemy.kind === 'rock_golem')!;
+    state.enemies = [golem];
+    state.cat.assistCooldown = 40;
+    state.bossTriggered = true;
+    const { player } = state;
+    player.x = 201 * TILE_SIZE;
+    player.y = 16 * TILE_SIZE - player.h;
+    golem.stateTimer = 0;
+    expect(stepGame(state, emptyInput(), 1 / 60).golemWindup).toBe('slam');
+    const attack = golem.golemAttack;
+    if (attack?.kind !== 'slam') throw new Error('Expected slam');
+    expect(attack.onSeam).toBe(false);
+    expect(attack.drops).toHaveLength(2);
+    player.x += 126;
+    state.cameraY = 104;
+    let impact: GameAudioEvents = {};
+    for (let frame = 0; frame < 110 && !impact.bossSlam; frame++) {
+      impact = stepGame(state, emptyInput(), 1 / 60);
+    }
+    expect(impact.bossSlam).toBe(true);
+    expect(impact.golemSeam).toBe(false);
+    const shards = state.projectiles.filter((p) => p.kind === 'stalactite');
+    expect(shards.map((p) => p.x)).toEqual(attack.drops.map((drop) => drop.x));
+    shards.forEach((shard, i) =>
+      expect(shard.y - shard.vy / 60).toBeCloseTo(attack.drops[i].y - 82)
+    );
+  });
+
+  it('Boss 连战在傀儡一局加入裂晶，下一战移走它们', () => {
+    const state = startBossRush();
+    spawnBossRushWave(state, 3, {});
+    expect(state.level.props.filter((prop) => prop.kind === 'crystal_seam')).toHaveLength(2);
+    spawnBossRushWave(state, 4, {});
+    expect(state.level.props.some((prop) => prop.kind === 'crystal_seam')).toBe(false);
+  });
+
+  it('跑动连击保留短促前冲，移动速度不会随按键次数持续累积', () => {
+    const state = startNewGame(0, false);
+    state.enemies = [];
+    let topSpeed = 0;
+    for (let frame = 0; frame < 100; frame++) {
+      stepGame(state, emptyInput({ right: true, attackPressed: frame % 5 === 0 }), 1 / 60);
+      topSpeed = Math.max(topSpeed, state.player.vx);
+    }
+    expect(topSpeed).toBeGreaterThan(PLAYER_SPEED);
+    expect(topSpeed).toBeLessThanOrEqual(PLAYER_SPEED + 68);
   });
 
   it('三段近战连击、空中 S+J 下劈弹跳、Shift 冲刺与 COMBO 计数器正常工作', () => {
@@ -178,6 +437,8 @@ describe('《蛋蛋闯关记》v5.0 终极完全版全面测试', () => {
     expect(getActiveWeapon(state.player)).toBe('boomerang');
     // Old sword stays on pedestal!
     expect(state.weaponPedestals.find((p) => p.id === 9001)!.weapon).toBe('sword');
+    expect(state.saveData.loadout).toEqual(state.player.weapons);
+    expect(state.saveData.activeSlot).toBe(state.player.activeSlot);
 
     // Throw Boomerang -> goes out and reverses to returning=true!
     const boomEv = stepFrames(state, 42, (i) => emptyInput({ attackPressed: i === 0 }));
@@ -270,6 +531,8 @@ describe('《蛋蛋闯关记》v5.0 终极完全版全面测试', () => {
 
     // Defeat Rock Golem -> drops Quake Hammer pedestal + opens 3-choose-1 Roguelike Blessing!
     const ev = {};
+    s4.bossTriggered = true;
+    golem.state = 'recover';
     damageEnemy(s4, golem, 40, 1, null, ev);
     expect(golem.alive).toBe(false);
     expect(s4.weaponPedestals.some((p) => p.weapon === 'hammer')).toBe(true);
@@ -302,7 +565,7 @@ describe('《蛋蛋闯关记》v5.0 终极完全版全面测试', () => {
     expect(['loaf', 'stretch', 'groom', 'wander']).toContain(s4.cat.idleAction);
   });
 
-  it('第六关六星封印石碑需集齐全部 6 条线索解封，三形态 Boss 战后触发小井唠叨名场面结局', () => {
+  it('集齐六条线索解封，打败三形态后走到小井面前解救，再回农舍', () => {
     const s6 = startNewGame(5, false);
     const sealX = s6.level.sealPedestalTileX! * TILE_SIZE;
     s6.player.x = sealX - 10;
@@ -333,6 +596,14 @@ describe('《蛋蛋闯关记》v5.0 终极完全版全面测试', () => {
     s6.dialogueQueue = [];
     damageEnemy(s6, boss, 50, 1, null, {});
     expect(boss.alive).toBe(false);
+    expect(s6.xiaoJingRescueReady).toBe(true);
+    expect(s6.xiaoJingFreed).toBe(false);
+    stepFrames(s6, 14, () => emptyInput({ interactPressed: true }));
+    expect(s6.dialogueQueue).toHaveLength(0);
+
+    s6.player.x = s6.xiaoJingPos!.x - 10;
+    s6.player.y = 16 * TILE_SIZE - s6.player.h;
+    expect(stepGame(s6, emptyInput({ interactPressed: true, right: true }), 1 / 60).rescueXiaoJing).toBe(true);
     expect(s6.xiaoJingFreed).toBe(true);
 
     const script = s6.dialogueQueue.map((d) => d.text).join('\n');
@@ -348,6 +619,102 @@ describe('《蛋蛋闯关记》v5.0 终极完全版全面测试', () => {
     expect(s6.isHomestead).toBe(true);
     expect(s6.saveData.xiaoJingRescued).toBe(true);
     expect(s6.player.clues.length).toBe(6);
+    expect(s6.level.props.some((prop) => prop.kind === 'soup_pot')).toBe(true);
+    expect(s6.dialogueQueue[0].text).toContain('汤好啦');
+  });
+
+  it('最终战连续两次败退都还原第一形态、场地补给和召唤物', () => {
+    const state = startNewGame(5, false);
+    const explorationEnemy = state.enemies.find((e) => e.kind === 'beetle')!;
+    state.sealUnlocked = true;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      state.player.x = 194 * TILE_SIZE;
+      state.player.y = 16 * TILE_SIZE - state.player.h;
+      stepGame(state, emptyInput(), 1 / 60);
+      expect(state.bossTriggered).toBe(true);
+      expect(state.checkpoints.find((cp) => cp.id === state.lastCheckpointId)?.tileX).toBe(190);
+      const boss = state.enemies.find((enemy) => enemy.kind === 'boss_slime')!;
+      expect([boss.phase, boss.hp, boss.maxHp]).toEqual([1, 26, 26]);
+      damageEnemy(state, boss, 99, 1, null, {});
+      state.dialogueQueue = [];
+      damageEnemy(state, boss, 99, 1, null, {});
+      state.dialogueQueue = [];
+      expect([boss.phase, boss.hp]).toEqual([3, 34]);
+      state.enemies.push({
+        ...createEnemy(state.nextEntityId++, { kind: 'slime_green', tileX: 220, tileY: 15 }),
+        encounterBossId: boss.id,
+      });
+      expect(state.mushrooms.filter((item) => item.encounterBossId === boss.id)).toHaveLength(5);
+      state.player.hasTotem = false;
+      state.player.invulnTimer = 0;
+      state.player.hp = 1;
+      damagePlayer(state, 2, state.player.x + 5, {});
+      expect(state.mode).toBe('gameover');
+      stepGame(state, emptyInput({ confirmPressed: true }), 1 / 60);
+      expect(state.bossTriggered).toBe(false);
+      expect(state.enemies).toContain(explorationEnemy);
+      expect(state.enemies.some((enemy) => enemy.encounterBossId === boss.id)).toBe(false);
+      expect(state.mushrooms.filter((item) => item.encounterBossId === boss.id)).toHaveLength(3);
+      expect(state.bossMushroomRespawnTimer).toBe(11);
+    }
+  });
+
+  it('炎蜥锁定冲锋方向，从上方下劈收招中的背甲能暴击并弹起', () => {
+    const state = startNewGame(4, false);
+    const boss = state.enemies.find((enemy) => enemy.kind === 'boss_lava_lizard')!;
+    state.enemies = [boss];
+    state.bossTriggered = true;
+    boss.stateTimer = 0;
+    state.player.x = boss.x - 90;
+    state.player.y = 16 * TILE_SIZE - state.player.h;
+    expect(stepGame(state, emptyInput(), 1 / 60).lavaWindup).toBe('rush');
+    expect(boss.facing).toBe(-1);
+    const attack = boss.lavaAttack;
+    if (attack?.kind !== 'rush') throw new Error('Expected rush');
+    state.player.x = boss.x + 70;
+    for (let frame = 0; frame < 130 && boss.state !== 'recover'; frame++) {
+      stepGame(state, emptyInput(), 1 / 60);
+    }
+    expect(boss.state).toBe('recover');
+    expect(Math.abs(boss.x + boss.w / 2 - attack.stopX)).toBeLessThan(3);
+    state.player.x = boss.x + (boss.w - state.player.w) / 2;
+    state.player.y = boss.y - state.player.h - 8;
+    state.player.onGround = false;
+    const hp = boss.hp;
+    const downslash = stepGame(state, emptyInput({ downHeld: true, attackPressed: true }), 1 / 60);
+    expect(downslash.lavaBackStrike).toBe(true);
+    expect(downslash.pogoBounce).toBe(true);
+    expect(hp - boss.hp).toBeGreaterThanOrEqual(8);
+    expect(boss.state).toBe('staggered');
+  });
+
+  it('史莱姆王的最后一形态会穿过顶层木台，落到已标记的地面', () => {
+    const state = startNewGame(5, false);
+    const boss: EnemyState = state.enemies.find((enemy) => enemy.kind === 'boss_slime')!;
+    state.enemies = [boss];
+    state.bossTriggered = true;
+    state.sealUnlocked = true;
+    state.cat.assistCooldown = 30;
+    boss.phase = 3;
+    boss.state = 'hover_cast';
+    boss.stateTimer = 0;
+    boss.x = 211 * TILE_SIZE;
+    boss.y = 99;
+    state.player.x = 213 * TILE_SIZE;
+    state.player.y = 16 * TILE_SIZE - state.player.h;
+    boss.finalAttack = { kind: 'stars', center: { x: state.player.x, y: state.player.y } };
+    expect(stepGame(state, emptyInput(), 1 / 60).finalWindup).toBe('dive');
+    const readBoss = (): EnemyState => boss;
+    const attack = readBoss().finalAttack;
+    if (attack?.kind !== 'dive') throw new Error('Expected dive');
+    expect(attack.landing.y).toBe(16 * TILE_SIZE);
+    state.player.x += 104;
+    for (let frame = 0; frame < 135 && readBoss().state !== 'recover'; frame++) {
+      stepGame(state, emptyInput(), 1 / 60);
+    }
+    expect(boss.state).toBe('recover');
+    expect(boss.y + boss.h).toBe(attack.landing.y);
+    expect(Math.abs(boss.x + boss.w / 2 - attack.landing.x)).toBeLessThan(2);
   });
 
   it('标题页支持直接按 1~6 切换预览任意关卡并启动', () => {
@@ -357,6 +724,36 @@ describe('《蛋蛋闯关记》v5.0 终极完全版全面测试', () => {
     stepGame(tState, emptyInput({ confirmPressed: true }), 1 / 60);
     expect(tState.mode).toBe('playing');
     expect(tState.level.biome).toBe('volcano');
+  });
+
+  it('标题页从保存的线索续玩，集齐线索但尚未救人时仍回到遗迹', () => {
+    const saved = createDefaultSaveData();
+    saved.clues = ['straw_hat', 'crystal_notes'];
+    saved.coins = 180;
+    saved.loadout = ['sword', 'hammer'];
+    saved.unlockedWeapons.push('hammer');
+    saved.weaponLevels.hammer = 2;
+    const title = createTitleState(saved);
+    expect(title.selectedTitleLevel).toBe(1);
+    stepGame(title, emptyInput({ confirmPressed: true }), 1 / 60);
+    expect(title.level.id).toBe('dock');
+    expect(title.player.coins).toBe(180);
+    expect(title.player.weapons[1]).toBe('hammer');
+    expect(title.player.weaponLevels.hammer).toBe(2);
+
+    saved.clues = [...ALL_CLUE_IDS];
+    expect(createTitleState(saved).selectedTitleLevel).toBe(5);
+    saved.xiaoJingRescued = true;
+    expect(createTitleState(saved).selectedTitleLevel).toBe(0);
+  });
+
+  it('过关结果保留到玩家点击下一关', () => {
+    const state = startNewGame(0, false);
+    state.mode = 'stage_clear';
+    stepFrames(state, 360);
+    expect(state.mode).toBe('stage_clear');
+    stepGame(state, emptyInput({ confirmPressed: true }), 1 / 60);
+    expect(state.level.id).toBe('dock');
   });
 
   it('v4.0 星露农舍：可走动交互、铁匠 Lv.1→3 武器质变升级、Jett 喂鱼换装、小井摆摊吐槽与成就系统', () => {
@@ -460,10 +857,13 @@ describe('《蛋蛋闯关记》v5.0 终极完全版全面测试', () => {
     // Entering Stage 1 Scarecrow arena triggers Boss Cinematic Letterbox Intro!
     const s1 = startNewGame(0, false);
     s1.player.x = (s1.level.bossArenaStartTileX! + 3) * TILE_SIZE;
+    s1.player.y = 10 * TILE_SIZE;
     const introEv = stepGame(s1, emptyInput(), 1 / 60);
     expect(introEv.bossIntro).toBe(true);
     expect(s1.bossTriggered).toBe(true);
     expect(s1.bossIntroTimer).toBeGreaterThan(1.0);
+    expect(s1.checkpoints.find((cp) => cp.id === s1.lastCheckpointId)?.tileX)
+      .toBe(s1.level.bossArenaStartTileX! - 2);
 
     // Test Roguelike Blessing effect (iron_shell increases maxHp +2; dash_fire spawns flame_trail!)
     s1.blessingChoices = ['iron_shell', 'dash_fire', 'swift_breeze'];
@@ -479,11 +879,28 @@ describe('《蛋蛋闯关记》v5.0 终极完全版全面测试', () => {
     expect(rush.bossRushWave).toBe(0);
     expect(rush.enemies[0].kind).toBe(BOSS_RUSH_WAVES[0].kind);
     // Clear Wave 1 Scarecrow -> advance past 0.12s kill hit-stop -> auto-opens Blessing draft & spawns Wave 2 Pirate Crab!
+    rush.enemies[0].state = 'recover';
     damageEnemy(rush, rush.enemies[0], 99, 1, null, {});
     stepFrames(rush, 10);
     expect(rush.bossRushWave).toBe(1);
     expect(rush.enemies[0].kind).toBe('boss_crab');
     expect(rush.blessingChoices.length).toBe(3);
+
+    for (let wave = 1; wave < BOSS_RUSH_WAVES.length; wave++) {
+      applyBlessingChoice(rush, 0, {});
+      const boss = rush.enemies.find((enemy) => enemy.kind === BOSS_RUSH_WAVES[wave].kind)!;
+      boss.state = 'staggered';
+      damageEnemy(rush, boss, 120, 1, null, {});
+      if (boss.kind === 'boss_slime') {
+        damageEnemy(rush, boss, 120, 1, null, {});
+        damageEnemy(rush, boss, 120, 1, null, {});
+      }
+      stepFrames(rush, 12);
+    }
+    expect(rush.mode).toBe('victory');
+    expect(rush.saveData.stats.bossRushBestTime).not.toBeNull();
+    expect(rush.saveData.xiaoJingRescued).toBe(false);
+    expect(rush.dialogueQueue).toHaveLength(0);
   });
 
   it('v5.0 创意工坊像素关卡编辑器：画笔绘制、管道配对、分享码无损编解码与一键试玩', () => {

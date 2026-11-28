@@ -1369,8 +1369,8 @@ const BOSS_PHASE3_FLOAT = [
 
 const HEART_PALETTE: Record<string, string> = {
   O: '#471b1b',
-  W: '#ffbaba',
-  R: '#e84343',
+  W: '#ffe1c0',
+  R: '#ef5561',
   D: '#ad242c',
   E: '#694a42',
   e: '#4d332d',
@@ -1379,7 +1379,7 @@ const HEART_PALETTE: Record<string, string> = {
 const HEART_FULL = [
   '.OOO...OOO.',
   'ORWRO.ORWRO',
-  'OWRRRORRRRO',
+  'OWRRRORRRDO',
   'ORRRRRRRRDO',
   'ORRRRRRRRDO',
   '.ORRRRRRDO.',
@@ -1415,11 +1415,54 @@ const HEART_EMPTY = [
   '.....O.....',
 ];
 
+const COIN = [
+  '..OOOO..',
+  '.OYHHYO.',
+  'OYHWYLSO',
+  'OYHYYLSO',
+  'OYHYYLSO',
+  'OYHYYLSO',
+  '.OYSSSO.',
+  '..OOOO..',
+];
+const COIN_PALETTE = { O: '#75401c', Y: '#f9cc50', H: '#ffe892', W: '#fff4c9', L: '#eaaa32', S: '#be6d1f' };
+
+const DASH_PALETTE: Record<string, string> = {
+  O: '#28738d', W: '#f0fffb', E: '#c8fcf9', S: '#75ddeb', D: '#4db3d1',
+  K: '#6ed1e0', P: '#e4ffef', R: '#b0edff', r: '#54b5d2', F: '#a5edee',
+  H: '#65bccf', G: '#ffefb5', B: '#a2ebf4', b: '#61c7dd', T: '#f2fff8',
+};
+
+// The three bands form a tapered crescent with a bright leading edge.
+const SWING_ROWS = [
+  '...OOO.................',
+  '.....OOHHH.............',
+  '.......OOOHHH..........',
+  '.........OOOHHHH.......',
+  '...........OOOHHHW.....',
+  '............OOOHHHW....',
+  '.............OOOHHHW...',
+  '..............OOOHHHW..',
+  '...............OOOHHHW.',
+  '...............OOOHHHW.',
+  '...............OOHHHWW.',
+  '..............OOOHHHW..',
+  '..............OOHHHWW..',
+  '.............OOHHHWW...',
+  '............OOHHHWW....',
+  '..........OOHHHWW......',
+  '.........OOHHWW........',
+  '.......OOHWW...........',
+  '.....OOHW..............',
+  '...OOO.................',
+];
+
 export interface SpriteAtlas {
   dandan: {
     idle: BakedSprite[];
     run: BakedSprite[];
     jump: BakedSprite;
+    dash: BakedSprite;
     attack: BakedSprite[];
     hurt: BakedSprite;
     eat: BakedSprite;
@@ -1477,10 +1520,12 @@ export interface SpriteAtlas {
     boss2: { idle: BakedSprite; squish: BakedSprite };
     boss3: { float: BakedSprite };
   };
+  slash: { sword: BakedSprite; hammer: BakedSprite; finisher: BakedSprite };
   ui: {
     heartFull: BakedSprite;
     heartHalf: BakedSprite;
     heartEmpty: BakedSprite;
+    coin: BakedSprite;
   };
 }
 
@@ -1502,6 +1547,7 @@ export function getSpriteAtlas(): SpriteAtlas {
         bakeSprite(DANDAN_RUN_1, DANDAN_PALETTE),
       ],
       jump: bakeSprite(DANDAN_JUMP, DANDAN_PALETTE),
+      dash: bakeSprite(DANDAN_JUMP, DASH_PALETTE),
       attack: [
         bakeSprite(DANDAN_ATTACK_0, DANDAN_PALETTE),
         bakeSprite(DANDAN_ATTACK_1, DANDAN_PALETTE),
@@ -1585,10 +1631,16 @@ export function getSpriteAtlas(): SpriteAtlas {
         float: bakeSprite(BOSS_PHASE3_FLOAT, BOSS3_PALETTE),
       },
     },
+    slash: {
+      sword: bakeSprite(SWING_ROWS, { O: '#c77356', H: '#ffcb79', W: '#fffce7' }),
+      hammer: bakeSprite(SWING_ROWS, { O: '#ad4738', H: '#ff9053', W: '#fff0b0' }),
+      finisher: bakeSprite(SWING_ROWS, { O: '#da673d', H: '#ffda55', W: '#ffffff' }),
+    },
     ui: {
       heartFull: bakeSprite(HEART_FULL, HEART_PALETTE),
       heartHalf: bakeSprite(HEART_HALF, HEART_PALETTE),
       heartEmpty: bakeSprite(HEART_EMPTY, HEART_PALETTE),
+      coin: bakeSprite(COIN, COIN_PALETTE),
     },
   };
 

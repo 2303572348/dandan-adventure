@@ -1,11 +1,32 @@
-import { hasGroundAhead, moveAndCollide } from './physics';
+import { damagePlayer, isBossKind } from './combat';
+import { updateLavaLizard } from './lavaLizard';
+import { hasGroundAhead, isOneWayTile, isSolidTile, moveAndCollide } from './physics';
 import {
   EnemySpawn,
   EnemyState,
   GameAudioEvents,
   GameState,
+  GRAVITY,
+  LevelDefinition,
+  Projectile,
+  QueenSweep,
   TILE_SIZE,
+  Vec2,
 } from './types';
+
+export function getBossArenaBounds(level: LevelDefinition): { left: number; right: number } {
+  return {
+    left: (level.bossArenaStartTileX ?? 0) * TILE_SIZE + 8,
+    right: level.widthTiles * TILE_SIZE - 44,
+  };
+}
+
+export function getQueenSweepBands(attack: QueenSweep): { y: number; radius: number }[] {
+  const { floorY } = attack;
+  return attack.lane === 'floor'
+    ? [{ y: floorY - 16, radius: 15 }]
+    : [{ y: floorY - 56, radius: 13 }, { y: floorY - 78, radius: 13 }];
+}
 
 export function createEnemy(id: number, spawn: EnemySpawn): EnemyState {
   const baseX = spawn.tileX * TILE_SIZE;
@@ -172,8 +193,8 @@ export function createEnemy(id: number, spawn: EnemySpawn): EnemyState {
         h: 30,
         vx: 0,
         vy: 0,
-        hp: 28,
-        maxHp: 28,
+        hp: 38,
+        maxHp: 38,
         contactDamage: 2,
         scoreValue: 850,
         stateTimer: 1.0,
@@ -229,8 +250,8 @@ export function createEnemy(id: number, spawn: EnemySpawn): EnemyState {
         h: 32,
         vx: 0,
         vy: 0,
-        hp: 32,
-        maxHp: 32,
+        hp: 38,
+        maxHp: 38,
         contactDamage: 2,
         scoreValue: 1150,
         stateTimer: 1.0,
@@ -248,8 +269,8 @@ export function createEnemy(id: number, spawn: EnemySpawn): EnemyState {
         h: 26,
         vx: 0,
         vy: 0,
-        hp: 36,
-        maxHp: 36,
+        hp: 42,
+        maxHp: 42,
         contactDamage: 2,
         scoreValue: 1300,
         stateTimer: 0.85,
@@ -285,11 +306,9 @@ export function updateEnemies(
   audio: GameAudioEvents
 ): void {
   const { player, level } = state;
-  const arenaMinX =
-    state.bossTriggered && level.bossArenaStartTileX
-      ? level.bossArenaStartTileX * TILE_SIZE + 8
-      : 0;
-  const arenaMaxX = level.widthTiles * TILE_SIZE - 44;
+  const arena = getBossArenaBounds(level);
+  const arenaMinX = state.bossTriggered && level.bossArenaStartTileX ? arena.left : 0;
+  const arenaMaxX = arena.right;
 
   for (const enemy of state.enemies) {
     if (!enemy.alive) continue;
@@ -310,13 +329,7 @@ export function updateEnemies(
     const dyToPlayer = player.y + player.h * 0.5 - (enemy.y + enemy.h * 0.5);
     const distToPlayer = Math.hypot(dxToPlayer, dyToPlayer);
 
-    const isStageBoss =
-      enemy.kind === 'boss_slime' ||
-      enemy.kind === 'boss_scarecrow' ||
-      enemy.kind === 'boss_crab' ||
-      enemy.kind === 'boss_mushroom' ||
-      enemy.kind === 'boss_lava_lizard';
-    if (!isStageBoss && distToPlayer > 440) {
+    if (!isBossKind(enemy.kind) && distToPlayer > 440) {
       continue;
     }
 
@@ -545,450 +558,27 @@ export function updateEnemies(
       }
 
       case 'rock_golem': {
-        // Mine Mid-Boss: Rock Golem — throws bouncing crystal boulders & leaps to slam!
-        enemy.stateTimer -= dt;
-        if (enemy.state === 'patrol') {
-          if (distToPlayer < 220) {
-            enemy.facing = dxToPlayer >= 0 ? 1 : -1;
-            enemy.vx += (enemy.facing * 36 - enemy.vx) * Math.min(1, dt * 6);
-            if (enemy.stateTimer <= 0) {
-              enemy.state = 'telegraph';
-              enemy.stateTimer = 0.55;
-              enemy.vx = 0;
-            }
-          } else {
-            enemy.vx *= Math.max(0, 1 - dt * 8);
-          }
-        } else if (enemy.state === 'telegraph') {
-          enemy.vx *= Math.max(0, 1 - dt * 10);
-          if (enemy.stateTimer <= 0) {
-            const doBoulder = Math.floor(enemy.animTime) % 2 === 0;
-            if (doBoulder) {
-              const dir: 1 | -1 = dxToPlayer >= 0 ? 1 : -1;
-              enemy.facing = dir;
-              state.projectiles.push({
-                id: state.nextEntityId++,
-                kind: 'boulder',
-                x: enemy.x + enemy.w * 0.5 + dir * 14,
-                y: enemy.y + 8,
-                vx: dir * 135,
-                vy: -115,
-                radius: 5.5,
-                fromEnemy: true,
-                damage: 2,
-                life: 2.3,
-                maxLife: 2.3,
-                color: '#7cd4f5',
-                deflected: false,
-                pierceLeft: 0,
-                bouncesLeft: 0,
-                hitEnemyIds: [],
-              });
-              enemy.state = 'recover';
-              enemy.stateTimer = 0.95;
-            } else {
-              enemy.state = 'jump';
-              enemy.vx = enemy.facing * 105;
-              enemy.vy = -250;
-              enemy.onGround = false;
-            }
-          }
-        } else if (enemy.state === 'recover') {
-          enemy.vx *= Math.max(0, 1 - dt * 9);
-          if (enemy.stateTimer <= 0) {
-            enemy.state = 'patrol';
-            enemy.stateTimer = 0.95;
-          }
-        }
-
-        const res = moveAndCollide(enemy, state.tiles, dt, true);
-        if (enemy.state === 'jump' && res.landed) {
-          enemy.state = 'recover';
-          enemy.stateTimer = 1.0;
-          enemy.vx = 0;
-          state.shakeTimer = Math.max(state.shakeTimer, 0.25);
-          state.shakeIntensity = Math.max(state.shakeIntensity, 4.0);
-          audio.bossSlam = true;
-          for (const dir of [-1, 1] as const) {
-            state.projectiles.push({
-              id: state.nextEntityId++,
-              kind: 'slime_wave',
-              x: enemy.x + enemy.w * 0.5 + dir * 16,
-              y: enemy.y + enemy.h - 6,
-              vx: dir * 105,
-              vy: 0,
-              radius: 5,
-              fromEnemy: true,
-              damage: 1,
-              life: 1.4,
-              maxLife: 1.4,
-              color: '#8cf4ff',
-              deflected: false,
-              pierceLeft: 0,
-              bouncesLeft: 0,
-              hitEnemyIds: [],
-            });
-          }
-          // Awakened Rock Golem shakes loose 3 crystal stalactites from the cavern ceiling!
-          for (let k = -1; k <= 1; k++) {
-            state.projectiles.push({
-              id: state.nextEntityId++,
-              kind: 'stalactite',
-              x: player.x + k * 48 + (Math.random() - 0.5) * 16,
-              y: state.cameraY - 8 - Math.abs(k) * 18,
-              vx: 0,
-              vy: 155,
-              radius: 5,
-              fromEnemy: true,
-              damage: 1,
-              life: 2.0,
-              maxLife: 2.0,
-              color: '#9bf5ff',
-              deflected: false,
-              pierceLeft: 0,
-              bouncesLeft: 0,
-              hitEnemyIds: [],
-            });
-          }
-        }
+        updateRockGolem(state, enemy, dxToPlayer, dt, arenaMinX, arenaMaxX, audio);
         break;
       }
 
       case 'boss_scarecrow': {
-        // Stage 1 Boss: 暴走南瓜稻草人 — Whirlwind scythe dash + bouncing pumpkin rain!
-        if (!state.bossTriggered) {
-          moveAndCollide(enemy, state.tiles, dt, true, arenaMinX, arenaMaxX);
-          break;
-        }
-        enemy.stateTimer -= dt;
-        if (enemy.state === 'patrol') {
-          enemy.facing = dxToPlayer >= 0 ? 1 : -1;
-          enemy.vx *= Math.max(0, 1 - dt * 8);
-          if (enemy.stateTimer <= 0) {
-            enemy.state = 'telegraph';
-            enemy.stateTimer = 0.52;
-          }
-        } else if (enemy.state === 'telegraph') {
-          enemy.facing = dxToPlayer >= 0 ? 1 : -1;
-          enemy.vx = 0;
-          if (enemy.stateTimer <= 0) {
-            const doToss = Math.floor(enemy.animTime * 1.3) % 2 === 0;
-            if (doToss) {
-              for (const speedMul of [0.7, 1.05, 1.4]) {
-                state.projectiles.push({
-                  id: state.nextEntityId++,
-                  kind: 'enemy_pumpkin',
-                  x: enemy.x + enemy.w * 0.5 + enemy.facing * 10,
-                  y: enemy.y + 8,
-                  vx: enemy.facing * 95 * speedMul,
-                  vy: -175,
-                  radius: 5.5,
-                  fromEnemy: true,
-                  damage: 1,
-                  life: 2.6,
-                  maxLife: 2.6,
-                  color: '#ff8a2b',
-                  deflected: false,
-                  pierceLeft: 0,
-                  bouncesLeft: 2,
-                  hitEnemyIds: [],
-                });
-              }
-              enemy.state = 'recover';
-              enemy.stateTimer = 0.95;
-            } else {
-              enemy.state = 'charge';
-              enemy.stateTimer = 0.72;
-              enemy.vx = enemy.facing * 172;
-              enemy.vy = -125;
-              enemy.onGround = false;
-            }
-          }
-        } else if (enemy.state === 'charge') {
-          enemy.vx = enemy.facing * 172;
-          if (enemy.stateTimer <= 0) {
-            enemy.state = 'recover';
-            enemy.stateTimer = 0.78;
-          }
-        } else {
-          enemy.vx *= Math.max(0, 1 - dt * 9);
-          if (enemy.stateTimer <= 0) {
-            enemy.state = 'patrol';
-            enemy.stateTimer = 0.65;
-          }
-        }
-        const res = moveAndCollide(enemy, state.tiles, dt, true, arenaMinX, arenaMaxX);
-        if (res.hitWallLeft) enemy.facing = 1;
-        if (res.hitWallRight) enemy.facing = -1;
+        updateScarecrow(state, enemy, dxToPlayer, dt, arenaMinX, arenaMaxX, audio);
         break;
       }
 
       case 'boss_crab': {
-        // Stage 2 Boss: 海盗巨钳蟹船长 — Crashing claw slam surf waves + mini crab summons!
-        if (!state.bossTriggered) {
-          moveAndCollide(enemy, state.tiles, dt, true, arenaMinX, arenaMaxX);
-          break;
-        }
-        enemy.stateTimer -= dt;
-        if (enemy.state === 'patrol') {
-          enemy.facing = dxToPlayer >= 0 ? 1 : -1;
-          enemy.vx += (enemy.facing * 52 - enemy.vx) * Math.min(1, dt * 6);
-          if (enemy.stateTimer <= 0) {
-            enemy.state = 'telegraph';
-            enemy.stateTimer = 0.48;
-            enemy.vx = 0;
-          }
-        } else if (enemy.state === 'telegraph') {
-          enemy.vx = 0;
-          if (enemy.stateTimer <= 0) {
-            const doJumpSlam = Math.floor(enemy.animTime) % 2 === 0;
-            if (doJumpSlam) {
-              enemy.state = 'jump';
-              enemy.vx = Math.max(-135, Math.min(135, dxToPlayer * 1.1));
-              enemy.vy = -275;
-              enemy.onGround = false;
-            } else {
-              enemy.state = 'charge';
-              enemy.stateTimer = 0.68;
-              enemy.vx = enemy.facing * 180;
-            }
-          }
-        } else if (enemy.state === 'charge') {
-          enemy.vx = enemy.facing * 180;
-          if (enemy.stateTimer <= 0) {
-            enemy.state = 'recover';
-            enemy.stateTimer = 0.78;
-          }
-        } else if (enemy.state === 'recover') {
-          enemy.vx *= Math.max(0, 1 - dt * 9);
-          if (enemy.stateTimer <= 0) {
-            enemy.state = 'patrol';
-            enemy.stateTimer = 0.65;
-          }
-        }
-        const res = moveAndCollide(enemy, state.tiles, dt, true, arenaMinX, arenaMaxX);
-        if (res.hitWallLeft) enemy.facing = 1;
-        if (res.hitWallRight) enemy.facing = -1;
-        if (enemy.state === 'jump' && res.landed) {
-          enemy.state = 'recover';
-          enemy.stateTimer = 0.85;
-          enemy.vx = 0;
-          state.shakeTimer = Math.max(state.shakeTimer, 0.28);
-          state.shakeIntensity = Math.max(state.shakeIntensity, 4.4);
-          audio.bossSlam = true;
-          for (const dir of [-1, 1] as const) {
-            state.projectiles.push({
-              id: state.nextEntityId++,
-              kind: 'sea_wave',
-              x: enemy.x + enemy.w * 0.5 + dir * 18,
-              y: enemy.y + enemy.h - 7,
-              vx: dir * 126,
-              vy: 0,
-              radius: 6,
-              fromEnemy: true,
-              damage: 1,
-              life: 1.7,
-              maxLife: 1.7,
-              color: '#6ce8ff',
-              deflected: false,
-              pierceLeft: 0,
-              bouncesLeft: 0,
-              hitEnemyIds: [],
-            });
-          }
-          // Summon a mini scuttling crab helper if fewer than 2!
-          const miniCrabs = state.enemies.filter((e) => e.alive && e.kind === 'crab').length;
-          if (miniCrabs < 2) {
-            const minion = createEnemy(state.nextEntityId++, {
-              kind: 'crab',
-              tileX: Math.max(
-                (state.level.bossArenaStartTileX ?? 4) + 3,
-                Math.floor(enemy.x / TILE_SIZE)
-              ),
-              tileY: 14,
-              patrolRadius: 6,
-            });
-            minion.hp = 3;
-            minion.maxHp = 3;
-            minion.vy = -145;
-            state.enemies.push(minion);
-          }
-        }
+        updateCrabCaptain(state, enemy, dxToPlayer, dt, arenaMinX, arenaMaxX, audio);
         break;
       }
 
       case 'boss_mushroom': {
-        // Stage 3 Boss: 幻光菌伞女王 — Floating teleporting spore-ring caster!
-        if (!state.bossTriggered) {
-          break;
-        }
-        enemy.stateTimer -= dt;
-        const hoverY = 122 + Math.sin(enemy.animTime * 3.0) * 18;
-        if (enemy.state === 'patrol' || enemy.state === 'hover_cast') {
-          enemy.facing = dxToPlayer >= 0 ? 1 : -1;
-          const mid = (arenaMinX + arenaMaxX) * 0.5;
-          const desiredX = player.x < mid ? arenaMaxX - 65 : arenaMinX + 42;
-          enemy.vx += ((desiredX - enemy.x) * 2.0 - enemy.vx) * Math.min(1, dt * 4);
-          enemy.vy = (hoverY - enemy.y) * 3.5;
-
-          if (enemy.stateTimer <= 0) {
-            // Radial burst of 6 bioluminescent spores!
-            const cx = enemy.x + enemy.w * 0.5;
-            const cy = enemy.y + enemy.h * 0.5;
-            for (let i = 0; i < 6; i++) {
-              const a = (Math.PI * 2 * i) / 6 + enemy.animTime * 0.4;
-              state.projectiles.push({
-                id: state.nextEntityId++,
-                kind: 'spore',
-                x: cx,
-                y: cy,
-                vx: Math.cos(a) * 104,
-                vy: Math.sin(a) * 104,
-                radius: 4.5,
-                fromEnemy: true,
-                damage: 1,
-                life: 2.5,
-                maxLife: 2.5,
-                color: i % 2 === 0 ? '#7ef7ff' : '#d482ff',
-                deflected: false,
-                pierceLeft: 0,
-                bouncesLeft: 0,
-                hitEnemyIds: [],
-              });
-            }
-            enemy.state = 'telegraph';
-            enemy.stateTimer = 0.8;
-          }
-          moveAndCollide(enemy, state.tiles, dt, false, arenaMinX, arenaMaxX);
-        } else if (enemy.state === 'telegraph') {
-          enemy.vx *= 0.85;
-          enemy.vy = (hoverY - enemy.y) * 3;
-          if (enemy.stateTimer <= 0) {
-            // Teleport blink across the arena with glowing spore burst!
-            for (let i = 0; i < 14; i++) {
-              state.particles.push({
-                x: enemy.x + enemy.w * 0.5,
-                y: enemy.y + enemy.h * 0.5,
-                vx: (Math.random() - 0.5) * 90,
-                vy: (Math.random() - 0.5) * 90,
-                size: 3,
-                color: i % 2 === 0 ? '#8ef7ff' : '#d482ff',
-                life: 0.45,
-                maxLife: 0.45,
-                gravity: 0,
-                glow: true,
-              });
-            }
-            const mid = (arenaMinX + arenaMaxX) * 0.5;
-            enemy.x = enemy.x < mid ? arenaMaxX - 74 : arenaMinX + 44;
-            enemy.y = 148;
-            enemy.state = 'recover';
-            enemy.stateTimer = 1.15; // Vulnerable lower hover window!
-          }
-          moveAndCollide(enemy, state.tiles, dt, false, arenaMinX, arenaMaxX);
-        } else {
-          enemy.vx *= 0.9;
-          enemy.vy = (182 - enemy.y) * 2.5; // Drops lower so melee players can combo her!
-          if (enemy.stateTimer <= 0) {
-            enemy.state = 'hover_cast';
-            enemy.stateTimer = 1.25;
-          }
-          moveAndCollide(enemy, state.tiles, dt, false, arenaMinX, arenaMaxX);
-        }
+        updateMushroomQueen(state, enemy, dt, arenaMinX, arenaMaxX, audio);
         break;
       }
 
       case 'boss_lava_lizard': {
-        // Stage 5 Boss: 熔岩炎魔蜥 — Parabolic magma fireballs + blazing rush (pogo S+J its back for crit!)
-        if (!state.bossTriggered) {
-          moveAndCollide(enemy, state.tiles, dt, true, arenaMinX, arenaMaxX);
-          break;
-        }
-        enemy.stateTimer -= dt;
-        if (enemy.state === 'patrol') {
-          enemy.facing = dxToPlayer >= 0 ? 1 : -1;
-          enemy.vx += (enemy.facing * 56 - enemy.vx) * Math.min(1, dt * 6);
-          if (enemy.stateTimer <= 0) {
-            enemy.state = 'telegraph';
-            enemy.stateTimer = 0.45;
-            enemy.vx = 0;
-          }
-        } else if (enemy.state === 'telegraph') {
-          enemy.facing = dxToPlayer >= 0 ? 1 : -1;
-          enemy.vx = 0;
-          if (enemy.stateTimer <= 0) {
-            const doSpit = Math.floor(enemy.animTime * 1.2) % 2 === 0;
-            if (doSpit) {
-              for (const arc of [-1, 0, 1]) {
-                state.projectiles.push({
-                  id: state.nextEntityId++,
-                  kind: 'magma_ball',
-                  x: enemy.x + enemy.w * 0.5 + enemy.facing * 14,
-                  y: enemy.y + 6,
-                  vx: enemy.facing * (115 + arc * 35),
-                  vy: -185 - Math.abs(arc) * 25,
-                  radius: 5.5,
-                  fromEnemy: true,
-                  damage: 1,
-                  life: 2.3,
-                  maxLife: 2.3,
-                  color: '#ff6b1a',
-                  deflected: false,
-                  pierceLeft: 0,
-                  bouncesLeft: 0,
-                  hitEnemyIds: [],
-                });
-              }
-              enemy.state = 'recover';
-              enemy.stateTimer = 0.85;
-            } else {
-              enemy.state = 'charge';
-              enemy.stateTimer = 0.82;
-              enemy.vx = enemy.facing * 205;
-            }
-          }
-        } else if (enemy.state === 'charge') {
-          enemy.vx = enemy.facing * 205;
-          if (Math.floor(state.elapsedTime * 30) % 2 === 0) {
-            state.particles.push({
-              x: enemy.x + enemy.w * 0.5,
-              y: enemy.y + enemy.h - 2,
-              vx: -enemy.facing * 35,
-              vy: -30,
-              size: 3,
-              color: '#ff9633',
-              life: 0.35,
-              maxLife: 0.35,
-              gravity: 40,
-              glow: true,
-            });
-          }
-          if (enemy.stateTimer <= 0) {
-            enemy.state = 'recover';
-            enemy.stateTimer = 0.88;
-          }
-        } else {
-          enemy.vx *= Math.max(0, 1 - dt * 9);
-          if (enemy.stateTimer <= 0) {
-            enemy.state = 'patrol';
-            enemy.stateTimer = 0.6;
-          }
-        }
-        const res = moveAndCollide(enemy, state.tiles, dt, true, arenaMinX, arenaMaxX);
-        if (res.hitWallLeft) {
-          enemy.facing = 1;
-          if (enemy.state === 'charge') {
-            enemy.state = 'recover';
-            enemy.stateTimer = 0.6;
-          }
-        }
-        if (res.hitWallRight) {
-          enemy.facing = -1;
-          if (enemy.state === 'charge') {
-            enemy.state = 'recover';
-            enemy.stateTimer = 0.6;
-          }
-        }
+        updateLavaLizard(state, enemy, dxToPlayer, dt, arenaMinX, arenaMaxX, audio);
         break;
       }
 
@@ -1004,7 +594,151 @@ export function updateEnemies(
   }
 }
 
-function updateThreePhaseBoss(
+function updateRockGolem(
+  state: GameState,
+  boss: EnemyState,
+  dxToPlayer: number,
+  dt: number,
+  left: number,
+  right: number,
+  audio: GameAudioEvents,
+): void {
+  if (!state.bossTriggered || state.bossIntroTimer > 0) {
+    moveAndCollide(boss, state.tiles, dt, true, left, right);
+    return;
+  }
+  const center = boss.x + boss.w / 2;
+  const enraged = boss.hp <= boss.maxHp / 2;
+  boss.stateTimer -= dt;
+  if (boss.state === 'patrol') {
+    boss.facing = dxToPlayer >= 0 ? 1 : -1;
+    boss.vx = Math.abs(dxToPlayer) > 66 ? boss.facing * 70 : 0;
+    if (boss.stateTimer <= 0) {
+      boss.state = 'telegraph';
+      boss.vx = 0;
+      if (boss.golemAttack?.kind === 'slam') {
+        boss.golemAttack = { kind: 'boulder', laneY: boss.y + boss.h - 13 };
+        boss.stateTimer = enraged ? 0.55 : 0.72;
+      } else {
+        const minCenter = left + boss.w / 2;
+        const maxCenter = right - boss.w / 2;
+        const reach = Math.max(-120, Math.min(120, dxToPlayer));
+        const targetX = Math.max(minCenter, Math.min(maxCenter, center + reach));
+        const floorY = boss.y + boss.h;
+        const seam = state.level.props.find((prop) =>
+          prop.kind === 'crystal_seam' && Math.abs(prop.x + 8 - targetX) <= 32 && Math.abs(prop.y - floorY) <= TILE_SIZE
+        );
+        const firstReachableRow = Math.max(0, Math.ceil((floorY - 24) / TILE_SIZE));
+        const impactX = seam ? seam.x + 8 : targetX;
+        const targetAt = (x: number) => {
+          const tx = Math.floor(x / TILE_SIZE);
+          const row = state.tiles.findIndex((tiles, index) => index >= firstReachableRow && isSolidTile(tiles[tx]));
+          return { x, y: row >= 0 ? row * TILE_SIZE : floorY };
+        };
+        const impact = targetAt(impactX);
+        // The seam absorbs the impact. Away from it, the ceiling sheds shards.
+        const drops = seam ? [] : [-54, 54].map((offset) => impactX + offset)
+          .filter((x) => x >= minCenter && x <= maxCenter)
+          .map(targetAt);
+        boss.golemAttack = { kind: 'slam', impact, drops, onSeam: Boolean(seam) };
+        boss.stateTimer = enraged ? 0.68 : 0.86;
+      }
+      audio.golemWindup = boss.golemAttack.kind;
+    }
+  } else if (boss.state === 'telegraph' && boss.stateTimer <= 0 && boss.golemAttack) {
+    if (boss.golemAttack.kind === 'slam') {
+      const launchSpeed = 246;
+      boss.vx = (boss.golemAttack.impact.x - center) / (2 * launchSpeed / GRAVITY - dt);
+      boss.vy = -launchSpeed;
+      boss.onGround = false;
+      boss.state = 'jump';
+    } else {
+      const speed = enraged ? 216 : 178;
+      const lifetime = (right - left) / speed + 0.18;
+      state.projectiles.push({
+        id: state.nextEntityId++,
+        kind: 'boulder',
+        x: center + boss.facing * 22,
+        y: boss.golemAttack.laneY,
+        vx: boss.facing * speed,
+        vy: 0,
+        radius: 12,
+        fromEnemy: true,
+        damage: 3,
+        life: lifetime,
+        maxLife: lifetime,
+        color: '#73c9d8',
+        deflected: false,
+        pierceLeft: 0,
+        bouncesLeft: 0,
+        hitEnemyIds: [],
+      });
+      boss.state = 'recover';
+      boss.stateTimer = 0.74;
+    }
+  } else if ((boss.state === 'recover' || boss.state === 'staggered') && boss.stateTimer <= 0) {
+    boss.state = 'patrol';
+    boss.stateTimer = enraged ? 0.62 : 0.82;
+  }
+
+  const motion = moveAndCollide(boss, state.tiles, dt, true, left, right);
+  const attack = boss.golemAttack;
+  if (boss.state !== 'jump' || !motion.landed || attack?.kind !== 'slam') return;
+  const landingX = boss.x + boss.w / 2;
+  const landingY = boss.y + boss.h;
+  const brokeSeam = attack.onSeam &&
+    Math.abs(attack.impact.x - landingX) <= 20 && Math.abs(attack.impact.y - landingY) <= 8;
+  boss.state = brokeSeam ? 'staggered' : 'recover';
+  boss.stateTimer = brokeSeam ? 2.1 : 0.86;
+  boss.vx = 0;
+  audio.bossSlam = true;
+  audio.golemSeam = brokeSeam;
+  state.shakeTimer = 0.25;
+  state.shakeIntensity = brokeSeam ? 4.7 : 3.8;
+  const { player } = state;
+  const feet = player.y + player.h;
+  if (Math.abs(player.x + player.w / 2 - landingX) <= 32 && feet >= landingY - 22 && player.y < landingY) {
+    damagePlayer(state, 3, landingX, audio);
+  }
+  for (const target of attack.drops) {
+    state.projectiles.push({
+      id: state.nextEntityId++,
+      kind: 'stalactite',
+      x: target.x,
+      y: target.y - 82,
+      vx: 0,
+      vy: 196,
+      radius: 8,
+      fromEnemy: true,
+      damage: 2,
+      life: 0.56,
+      maxLife: 0.56,
+      color: '#9bf5ff',
+      deflected: false,
+      pierceLeft: 0,
+      bouncesLeft: 0,
+      hitEnemyIds: [],
+    });
+  }
+  if (brokeSeam) {
+    for (let i = 0; i < 16; i++) {
+      state.particles.push({
+        x: landingX,
+        y: landingY - 2,
+        vx: (i - 7.5) * 18,
+        vy: -40 - (i % 4) * 24,
+        size: 2 + i % 3,
+        color: i % 2 ? '#c8fbff' : '#ffd989',
+        gravity: 238,
+        life: 0.55,
+        maxLife: 0.55,
+        glow: true,
+      });
+    }
+  }
+}
+
+function updateScarecrow(
   state: GameState,
   boss: EnemyState,
   dxToPlayer: number,
@@ -1013,213 +747,244 @@ function updateThreePhaseBoss(
   arenaMaxX: number,
   audio: GameAudioEvents
 ): void {
-  const { player } = state;
-  boss.stateTimer -= dt;
-
-  // PHASE 3: 浮空星冠暗影领主
-  if (boss.phase === 3) {
-    const hoverTargetY = 128 + Math.sin(boss.animTime * 3.2) * 14;
-
-    if (boss.state === 'hover_cast' || boss.state === 'patrol') {
-      boss.facing = dxToPlayer >= 0 ? 1 : -1;
-      const arenaMidX = (arenaMinX + arenaMaxX) * 0.5;
-      const desiredX = player.x < arenaMidX ? arenaMaxX - 75 : arenaMinX + 45;
-      boss.vx += ((desiredX - boss.x) * 2.2 - boss.vx) * Math.min(1, dt * 4);
-      boss.vy = (hoverTargetY - boss.y) * 3.8;
-
-      if (boss.stateTimer <= 0) {
-        const cx = boss.x + boss.w * 0.5;
-        const cy = boss.y + boss.h * 0.5;
-        const baseAngle = Math.atan2(
-          player.y + player.h * 0.5 - cy,
-          player.x + player.w * 0.5 - cx
-        );
-        for (let k = -2; k <= 2; k++) {
-          const a = baseAngle + k * 0.24;
-          state.projectiles.push({
-            id: state.nextEntityId++,
-            kind: 'boss_star',
-            x: cx,
-            y: cy,
-            vx: Math.cos(a) * 128,
-            vy: Math.sin(a) * 128,
-            radius: 5,
-            fromEnemy: true,
-            damage: 1,
-            life: 2.8,
-            maxLife: 2.8,
-            color: k % 2 === 0 ? '#ffd859' : '#e08aff',
-            deflected: false,
-            pierceLeft: 0,
-            bouncesLeft: 0,
-            hitEnemyIds: [],
-          });
-        }
-        boss.state = 'telegraph';
-        boss.stateTimer = 0.7;
-      }
-      moveAndCollide(boss, state.tiles, dt, false, arenaMinX, arenaMaxX);
-      return;
-    }
-
-    if (boss.state === 'telegraph') {
-      const targetX = Math.max(arenaMinX + 8, Math.min(arenaMaxX - boss.w - 8, player.x - 12));
-      boss.vx = (targetX - boss.x) * 5.2;
-      boss.vy = (108 - boss.y) * 5.0;
-      if (boss.stateTimer <= 0) {
-        boss.state = 'jump';
-        boss.vx = 0;
-        boss.vy = 330;
-      }
-      moveAndCollide(boss, state.tiles, dt, false, arenaMinX, arenaMaxX);
-      return;
-    }
-
-    if (boss.state === 'jump') {
-      const res = moveAndCollide(boss, state.tiles, dt, true, arenaMinX, arenaMaxX);
-      if (res.landed || boss.onGround) {
-        boss.state = 'recover';
-        boss.stateTimer = 1.05;
-        boss.vx = 0;
-        state.shakeTimer = 0.3;
-        state.shakeIntensity = 5.0;
-        audio.bossSlam = true;
-        for (const dir of [-1, 1] as const) {
-          state.projectiles.push({
-            id: state.nextEntityId++,
-            kind: 'slime_wave',
-            x: boss.x + boss.w * 0.5 + dir * 18,
-            y: boss.y + boss.h - 6,
-            vx: dir * 138,
-            vy: 0,
-            radius: 5,
-            fromEnemy: true,
-            damage: 1,
-            life: 1.7,
-            maxLife: 1.7,
-            color: '#ffd859',
-            deflected: false,
-            pierceLeft: 0,
-            bouncesLeft: 0,
-            hitEnemyIds: [],
-          });
-        }
-      }
-      return;
-    }
-
-    boss.vx *= Math.max(0, 1 - dt * 10);
+  if (!state.bossTriggered || state.bossIntroTimer > 0) {
     moveAndCollide(boss, state.tiles, dt, true, arenaMinX, arenaMaxX);
-    if (boss.stateTimer <= 0) {
-      boss.state = 'hover_cast';
-      boss.stateTimer = 1.15;
-    }
     return;
   }
 
-  // PHASE 1 & PHASE 2
-  const isPhase2 = boss.phase === 2;
-
-  if (boss.state === 'patrol') {
+  const enraged = boss.hp <= boss.maxHp / 2;
+  boss.stateTimer -= dt;
+  if (boss.state === 'patrol' && boss.stateTimer <= 0) {
     boss.facing = dxToPlayer >= 0 ? 1 : -1;
-    boss.vx *= Math.max(0, 1 - dt * 8);
-    if (boss.onGround && boss.stateTimer <= 0) {
-      boss.state = 'telegraph';
-      boss.stateTimer = isPhase2 ? 0.44 : 0.6;
+    boss.vx = 0;
+    boss.state = 'telegraph';
+    if (boss.scarecrowAttack?.kind === 'charge') {
+      const center = Math.max(arenaMinX + 52, Math.min(
+        arenaMaxX - 52, state.player.x + state.player.w / 2
+      ));
+      const landings = [-42, 0, 42].map((offset) => {
+        const x = center + offset;
+        const tileX = Math.floor(x / TILE_SIZE);
+        const row = state.tiles.findIndex((tiles) => isSolidTile(tiles[tileX]));
+        return { x, y: row * TILE_SIZE };
+      }).filter((target) => target.y >= 0);
+      boss.scarecrowAttack = { kind: 'toss', landings };
+      boss.stateTimer = enraged ? 0.58 : 0.76;
+    } else {
+      boss.scarecrowAttack = { kind: 'charge' };
+      boss.stateTimer = enraged ? 0.46 : 0.62;
     }
-  } else if (boss.state === 'telegraph') {
-    boss.facing = dxToPlayer >= 0 ? 1 : -1;
-    boss.vx *= Math.max(0, 1 - dt * 10);
-    if (boss.stateTimer <= 0) {
-      const doJump = Math.floor(boss.animTime) % 2 === 0 || Math.abs(dxToPlayer) > 105;
-      if (doJump) {
-        boss.state = 'jump';
-        boss.vx = Math.max(-145, Math.min(145, dxToPlayer * 1.15));
-        boss.vy = isPhase2 ? -325 : -285;
-        boss.onGround = false;
-        boss.stateTimer = 0.35;
-      } else {
-        boss.state = 'charge';
-        boss.stateTimer = isPhase2 ? 0.72 : 0.65;
-        boss.vx = boss.facing * (isPhase2 ? 172 : 138);
-      }
-    }
-  } else if (boss.state === 'jump') {
-    if (isPhase2 && boss.stateTimer <= 0 && boss.vy > -35) {
-      boss.stateTimer = 99;
-      for (const spreadVx of [-78, 0, 78]) {
+    audio.scarecrowWindup = boss.scarecrowAttack.kind;
+  } else if (boss.state === 'telegraph' && boss.stateTimer <= 0) {
+    if (boss.scarecrowAttack?.kind === 'toss') {
+      for (const target of boss.scarecrowAttack.landings) {
         state.projectiles.push({
           id: state.nextEntityId++,
-          kind: 'spore',
-          x: boss.x + boss.w * 0.5,
-          y: boss.y + boss.h * 0.5,
-          vx: spreadVx,
-          vy: 58,
-          radius: 4,
+          kind: 'enemy_pumpkin',
+          x: target.x,
+          y: target.y - 56,
+          vx: 0,
+          vy: 40,
+          radius: 7,
           fromEnemy: true,
-          damage: 1,
-          life: 2.2,
-          maxLife: 2.2,
-          color: '#d482ff',
+          damage: 2,
+          life: 1,
+          maxLife: 1,
+          color: '#ff8a2b',
           deflected: false,
           pierceLeft: 0,
           bouncesLeft: 0,
           hitEnemyIds: [],
         });
       }
-    }
-  } else if (boss.state === 'charge') {
-    boss.vx = boss.facing * (isPhase2 ? 172 : 138);
-    if (boss.stateTimer <= 0) {
       boss.state = 'recover';
-      boss.stateTimer = isPhase2 ? 0.56 : 0.84;
+      boss.stateTimer = 1.3;
+    } else {
+      boss.state = 'charge';
+      boss.stateTimer = 0.76;
+      boss.vx = boss.facing * (enraged ? 235 : 205);
     }
   } else if (boss.state === 'recover') {
-    boss.vx *= Math.max(0, 1 - dt * 9);
+    boss.vx *= Math.max(0, 1 - dt * 13);
     if (boss.stateTimer <= 0) {
       boss.state = 'patrol';
-      boss.stateTimer = isPhase2 ? 0.42 : 0.72;
+      boss.stateTimer = enraged ? 0.44 : 0.66;
+      boss.vx = 0;
     }
   }
 
-  const res = moveAndCollide(boss, state.tiles, dt, true, arenaMinX, arenaMaxX);
-  if (res.hitWallLeft) {
-    boss.facing = 1;
-    if (boss.state === 'charge') {
-      boss.state = 'recover';
-      boss.stateTimer = 0.55;
-    }
-  }
-  if (res.hitWallRight) {
-    boss.facing = -1;
-    if (boss.state === 'charge') {
-      boss.state = 'recover';
-      boss.stateTimer = 0.55;
-    }
-  }
-
-  if (boss.state === 'jump' && res.landed) {
+  const contact = moveAndCollide(boss, state.tiles, dt, true, arenaMinX, arenaMaxX);
+  const reachedEdge = boss.x <= arenaMinX || boss.x + boss.w >= arenaMaxX;
+  if (boss.state === 'charge' && (boss.stateTimer <= 0 || reachedEdge || contact.hitWallLeft || contact.hitWallRight)) {
     boss.state = 'recover';
-    boss.stateTimer = isPhase2 ? 0.62 : 0.9;
+    boss.stateTimer = 1.22;
     boss.vx = 0;
-    state.shakeTimer = Math.max(state.shakeTimer, 0.25);
-    state.shakeIntensity = Math.max(state.shakeIntensity, 4.2);
     audio.bossSlam = true;
+    state.shakeTimer = 0.14;
+    state.shakeIntensity = 2.4;
+  }
+}
 
-    for (const dir of [-1, 1] as const) {
+function updateCrabCaptain(
+  state: GameState,
+  boss: EnemyState,
+  dxToPlayer: number,
+  dt: number,
+  left: number,
+  right: number,
+  audio: GameAudioEvents
+): void {
+  if (!state.bossTriggered || state.bossIntroTimer > 0) {
+    moveAndCollide(boss, state.tiles, dt, true, left, right);
+    return;
+  }
+
+  const enraged = boss.hp <= boss.maxHp / 2;
+  const centerX = boss.x + boss.w / 2;
+  boss.stateTimer -= dt;
+  if (boss.state === 'patrol') {
+    boss.facing = dxToPlayer >= 0 ? 1 : -1;
+    boss.vx = Math.abs(dxToPlayer) > 92 ? boss.facing * 64 : 0;
+    if (boss.stateTimer <= 0) {
+      if (boss.captainAttack?.kind === 'slam') {
+        boss.captainAttack = { kind: 'charge' };
+        boss.stateTimer = enraged ? 0.46 : 0.58;
+      } else {
+        // Commit to this landing before displaying the marker.
+        const travel = Math.max(-93, Math.min(93, dxToPlayer));
+        const landingX = Math.max(left + boss.w / 2, Math.min(right - boss.w / 2, centerX + travel));
+        const tileX = Math.floor(landingX / TILE_SIZE);
+        const firstReachableRow = Math.ceil((boss.y + boss.h - 30) / TILE_SIZE);
+        const row = state.tiles.findIndex((tiles, index) =>
+          index >= firstReachableRow && (isSolidTile(tiles[tileX]) || isOneWayTile(tiles[tileX]))
+        );
+        boss.captainAttack = { kind: 'slam', landingX, landingY: row === -1 ? undefined : row * TILE_SIZE };
+        boss.stateTimer = enraged ? 0.58 : 0.72;
+      }
+      boss.state = 'telegraph';
+      boss.vx = 0;
+      audio.captainWindup = boss.captainAttack.kind;
+    }
+  } else if (boss.state === 'telegraph' && boss.stateTimer <= 0) {
+    if (boss.captainAttack?.kind === 'slam') {
+      const leapSpeed = 238;
+      boss.state = 'jump';
+      boss.vx = (boss.captainAttack.landingX - centerX) / (2 * leapSpeed / GRAVITY - dt);
+      boss.vy = -leapSpeed;
+      boss.onGround = false;
+    } else {
+      boss.state = 'charge';
+      boss.stateTimer = 0.69;
+      boss.vx = boss.facing * (enraged ? 232 : 194);
+    }
+  } else if ((boss.state === 'recover' || boss.state === 'staggered') && boss.stateTimer <= 0) {
+    boss.state = 'patrol';
+    boss.stateTimer = enraged ? 0.46 : 0.62;
+  }
+
+  const motion = moveAndCollide(boss, state.tiles, dt, true, left, right);
+  if (boss.state === 'charge' && (boss.stateTimer <= 0 || motion.hitWallLeft || motion.hitWallRight)) {
+    boss.state = 'recover';
+    boss.stateTimer = 0.9;
+    boss.vx = 0;
+  } else if (boss.state === 'jump' && motion.landed) {
+    boss.state = 'wave_windup';
+    boss.stateTimer = 0.34;
+    boss.vx = 0;
+    state.shakeTimer = Math.max(state.shakeTimer, 0.22);
+    state.shakeIntensity = Math.max(state.shakeIntensity, 3.2);
+    audio.bossSlam = true;
+    for (let i = 0; i < 12; i++) {
+      state.particles.push({
+        x: boss.x + boss.w / 2,
+        y: boss.y + boss.h - 2,
+        vx: (i - 5.5) * 23,
+        vy: -33 - (i % 4) * 22,
+        size: i % 3 + 1,
+        color: i % 2 === 0 ? '#defdff' : '#60d4ee',
+        life: 0.45,
+        maxLife: 0.45,
+        gravity: 245,
+      });
+    }
+  } else if (boss.state === 'wave_windup' && boss.stateTimer <= 0) {
+    boss.state = 'recover';
+    boss.stateTimer = 1.2;
+    for (const direction of [-1, 1] as const) {
       state.projectiles.push({
         id: state.nextEntityId++,
-        kind: 'slime_wave',
-        x: boss.x + boss.w * 0.5 + dir * 16,
-        y: boss.y + boss.h - 6,
-        vx: dir * (isPhase2 ? 124 : 94),
+        kind: 'sea_wave',
+        x: boss.x + boss.w / 2 + direction * 24,
+        y: boss.y + boss.h - 10,
+        vx: direction * (enraged ? 162 : 135),
         vy: 0,
-        radius: 5,
+        radius: 9,
         fromEnemy: true,
-        damage: 1,
-        life: 1.5,
-        maxLife: 1.5,
-        color: isPhase2 ? '#d482ff' : '#8ee66b',
+        damage: 2,
+        life: 2.6,
+        maxLife: 2.6,
+        color: '#83e8fc',
+        deflected: false,
+        pierceLeft: 0,
+        bouncesLeft: 0,
+        hitEnemyIds: [],
+      });
+    }
+  }
+}
+
+function updateMushroomQueen(
+  state: GameState,
+  boss: EnemyState,
+  dt: number,
+  left: number,
+  right: number,
+  audio: GameAudioEvents
+): void {
+  if (!state.bossTriggered || state.bossIntroTimer > 0) return;
+  const enraged = boss.hp <= boss.maxHp / 2;
+  const center = (left + right) / 2;
+  const homeTile = Math.floor((boss.homeX + boss.w / 2) / TILE_SIZE);
+  const firstRow = Math.floor((boss.homeY + boss.h) / TILE_SIZE);
+  const floorRow = state.tiles.findIndex((row, index) => index >= firstRow && isSolidTile(row[homeTile]));
+  const floorY = (floorRow === -1 ? state.level.heightTiles - 1 : floorRow) * TILE_SIZE;
+  boss.facing = state.player.x + state.player.w / 2 >= boss.x + boss.w / 2 ? 1 : -1;
+  boss.stateTimer -= dt;
+
+  if (boss.state === 'patrol' || boss.state === 'hover_cast') {
+    const prepareX = center - (boss.queenSweep?.direction ?? 1) * 54 - boss.w / 2;
+    boss.vx = (prepareX - boss.x) * 2.5;
+    boss.vy = (floorY - 128 - boss.y) * 4;
+    if (boss.stateTimer <= 0) {
+      const lane = boss.queenSweep?.lane === 'floor' ? 'canopy' : 'floor';
+      const direction = lane === 'floor' ? 1 : -1;
+      const returnX = Math.max(left + boss.w / 2, Math.min(right - boss.w / 2, center - direction * 36));
+      const returnY = floorY - (lane === 'floor' ? 70 : 37);
+      boss.queenSweep = { lane, direction, floorY, returnX, returnY };
+      boss.state = 'telegraph';
+      boss.stateTimer = enraged ? 0.78 : 0.98;
+      boss.vx = 0;
+      boss.vy = 0;
+      audio.queenWindup = lane;
+    }
+  } else if (boss.state === 'telegraph' && boss.stateTimer <= 0 && boss.queenSweep) {
+    const attack = boss.queenSweep;
+    const speed = enraged ? 260 : 224;
+    const life = (right - left) / speed + 0.22;
+    for (const band of getQueenSweepBands(attack)) {
+      state.projectiles.push({
+        id: state.nextEntityId++,
+        kind: 'spore_current',
+        x: attack.direction > 0 ? left : right,
+        y: band.y,
+        vx: attack.direction * speed,
+        vy: 0,
+        radius: band.radius,
+        fromEnemy: true,
+        damage: 2,
+        life,
+        maxLife: life,
+        color: attack.lane === 'floor' ? '#71dcae' : '#bf97fa',
         deflected: false,
         pierceLeft: 0,
         bouncesLeft: 0,
@@ -1227,21 +992,279 @@ function updateThreePhaseBoss(
       });
     }
 
-    const activeHelpers = state.enemies.filter((e) => e.alive && e.kind === 'slime_green').length;
-    if (isPhase2 && activeHelpers < 2) {
-      const summonTileX = Math.max(
-        (state.level.bossArenaStartTileX ?? 192) + 4,
-        Math.min(state.level.widthTiles - 10, Math.floor((boss.x + boss.w * 0.5) / TILE_SIZE))
-      );
-      const helper = createEnemy(state.nextEntityId++, {
-        kind: 'slime_green',
-        tileX: summonTileX,
-        tileY: 14,
-        patrolRadius: 8,
-      });
-      helper.vy = -165;
-      helper.vx = (player.x > boss.x ? 1 : -1) * 55;
-      state.enemies.push(helper);
+    const { returnY } = attack;
+    for (const point of [{ x: boss.x + boss.w / 2, y: boss.y }, { x: attack.returnX, y: returnY }]) {
+      for (let i = 0; i < 10; i++) {
+        const angle = i * Math.PI / 5;
+        state.particles.push({
+          x: point.x,
+          y: point.y + boss.h / 2,
+          vx: Math.cos(angle) * 73,
+          vy: Math.sin(angle) * 59,
+          size: i % 2 + 2,
+          color: i % 2 === 0 ? '#9ffad1' : '#ddbbff',
+          life: 0.55,
+          maxLife: 0.55,
+          gravity: 0,
+          glow: true,
+        });
+      }
+    }
+    boss.x = attack.returnX - boss.w / 2;
+    boss.y = returnY;
+    boss.vx = 0;
+    boss.vy = 0;
+    boss.state = 'recover';
+    boss.stateTimer = attack.lane === 'floor' ? 1.42 : 1.58;
+    audio.queenBlink = true;
+  } else if (boss.state === 'recover' && boss.stateTimer <= 0) {
+    boss.state = 'hover_cast';
+    boss.stateTimer = enraged ? 0.65 : 0.86;
+  }
+
+  moveAndCollide(boss, state.tiles, dt, false, left, right);
+}
+
+const SLIME_CHARGE_SPEED = 205;
+const SLIME_CHARGE_DURATION = 0.75;
+const SLIME_IMPACT_RADIUS = 26;
+
+function updateThreePhaseBoss(
+  state: GameState,
+  boss: EnemyState,
+  dxToPlayer: number,
+  dt: number,
+  left: number,
+  right: number,
+  audio: GameAudioEvents
+): void {
+  if (state.bossIntroTimer > 0) return;
+  boss.stateTimer -= dt;
+  if (boss.phase === 3) {
+    updateCrownedSlime(state, boss, dxToPlayer, dt, left, right, audio);
+    return;
+  }
+
+  const violet = boss.phase === 2;
+  const attack = boss.finalAttack;
+  if (boss.state === 'patrol') {
+    boss.facing = dxToPlayer < 0 ? -1 : 1;
+    boss.vx = Math.abs(dxToPlayer) > 112 ? boss.facing * (violet ? 104 : 91) : 0;
+    if (boss.onGround && boss.stateTimer <= 0 && Math.abs(dxToPlayer) <= 166) {
+      if (!violet && attack?.kind !== 'charge') {
+        boss.finalAttack = { kind: 'charge', laneY: boss.y + boss.h };
+        boss.stateTimer = 0.68;
+      } else {
+        boss.finalAttack = { kind: 'slam', landing: getSlimeLanding(state, boss, dxToPlayer, violet ? 154 : 132, left, right) };
+        boss.stateTimer = violet ? 0.74 : 0.82;
+      }
+      boss.state = 'telegraph';
+      boss.vx = 0;
+      audio.finalWindup = boss.finalAttack.kind;
+    }
+  } else if (boss.state === 'telegraph' && boss.stateTimer <= 0) {
+    if (attack?.kind === 'slam') {
+      boss.state = 'jump';
+      boss.stateTimer = 0.26;
+      boss.onGround = false;
+      boss.vy = violet ? -292 : -268;
+    } else if (attack?.kind === 'charge') {
+      boss.state = 'charge';
+      boss.stateTimer = SLIME_CHARGE_DURATION;
+      boss.vx = boss.facing * SLIME_CHARGE_SPEED;
+    }
+  } else if (boss.state === 'recover' && boss.stateTimer <= 0) {
+    boss.state = 'patrol';
+    boss.stateTimer = violet ? 0.5 : 0.57;
+  }
+
+  if (boss.state === 'jump' && attack?.kind === 'slam') {
+    boss.vx = velocityToward(attack.landing.x - boss.x - boss.w / 2, 258, dt);
+    if (violet && boss.vy >= -22 && boss.stateTimer <= 0) {
+      boss.stateTimer = Number.POSITIVE_INFINITY;
+      for (const vx of [-88, 0, 88]) {
+        spawnSlimeProjectile(state, {
+          kind: 'spore',
+          x: boss.x + boss.w / 2,
+          y: boss.y + boss.h - 3,
+          vx,
+          vy: 82,
+          radius: 5,
+          damage: 1,
+          life: 1.65,
+          color: '#c978ff',
+        });
+      }
     }
   }
+
+  const move = moveAndCollide(boss, state.tiles, dt, true, left, right);
+  if (boss.state === 'charge' && (boss.stateTimer <= 0 || move.hitWallLeft || move.hitWallRight)) {
+    boss.state = 'recover';
+    boss.stateTimer = 1.05;
+    boss.vx = 0;
+  } else if (boss.state === 'jump' && move.landed) {
+    resolveSlimeImpact(state, boss, audio);
+  }
+}
+
+function updateCrownedSlime(
+  state: GameState,
+  boss: EnemyState,
+  dxToPlayer: number,
+  dt: number,
+  left: number,
+  right: number,
+  audio: GameAudioEvents
+): void {
+  const { player } = state;
+  const attack = boss.finalAttack;
+  const centerX = boss.x + boss.w / 2;
+  const floorY = boss.homeY + boss.h;
+  if (boss.state === 'hover_cast' || boss.state === 'patrol') {
+    const side = player.x < (left + right) * 0.5 ? 1 : -1;
+    const targetX = player.x + player.w / 2 + side * 112;
+    boss.vx = Math.max(-152, Math.min(152, (targetX - centerX) * 3.1));
+    boss.vy = (floorY - 126 + Math.sin(boss.animTime * 2.8) * 8 - boss.y) * 4.2;
+    boss.facing = dxToPlayer < 0 ? -1 : 1;
+    if (boss.stateTimer <= 0) {
+      boss.finalAttack = attack?.kind === 'stars'
+        ? { kind: 'dive', landing: getSlimeLanding(state, boss, dxToPlayer, 210, left, right) }
+        : { kind: 'stars', center: { x: player.x + player.w / 2, y: player.y + player.h / 2 } };
+      boss.state = 'telegraph';
+      boss.stateTimer = boss.finalAttack.kind === 'dive' ? 0.88 : 0.66;
+      boss.vx = 0;
+      boss.vy = 0;
+      audio.finalWindup = boss.finalAttack.kind;
+    }
+  } else if (boss.state === 'telegraph' && attack?.kind === 'stars') {
+    if (boss.stateTimer <= 0) {
+      const cy = boss.y + boss.h / 2;
+      const baseAngle = Math.atan2(attack.center.y - cy, attack.center.x - centerX);
+      for (let index = -2; index <= 2; index++) {
+        const angle = baseAngle + index * 0.2;
+        spawnSlimeProjectile(state, {
+          kind: 'boss_star',
+          x: centerX,
+          y: cy,
+          vx: Math.cos(angle) * 148,
+          vy: Math.sin(angle) * 148,
+          radius: 6,
+          damage: 1,
+          life: 2.5,
+          color: index % 2 === 0 ? '#ffd859' : '#e08aff',
+        });
+      }
+      boss.state = 'hover_cast';
+      boss.stateTimer = 0.58;
+    }
+  } else if (boss.state === 'telegraph' && attack?.kind === 'dive') {
+    boss.vx = velocityToward(attack.landing.x - centerX, 370, dt);
+    boss.vy = (attack.landing.y - 158 - boss.y) * 6;
+    if (boss.stateTimer <= 0) {
+      boss.x = attack.landing.x - boss.w / 2;
+      boss.vx = 0;
+      boss.vy = 302;
+      boss.onGround = false;
+      boss.state = 'jump';
+    }
+  } else if (boss.state === 'recover' && boss.stateTimer <= 0) {
+    boss.state = 'hover_cast';
+    boss.stateTimer = 0.85;
+  }
+
+  if (boss.state === 'jump') {
+    // The descending dive passes through the arena's one-way shelves.
+    const move = moveAndCollide(boss, state.tiles, dt, true, left, right, [], true);
+    if (move.landed) resolveSlimeImpact(state, boss, audio);
+    return;
+  }
+
+  moveAndCollide(boss, state.tiles, dt, false, left, right);
+}
+
+function velocityToward(distance: number, speedLimit: number, dt: number): number {
+  return dt > 0 ? Math.max(-speedLimit, Math.min(speedLimit, distance / dt)) : 0;
+}
+
+function getSlimeLanding(
+  state: GameState,
+  boss: EnemyState,
+  dxToPlayer: number,
+  reach: number,
+  left: number,
+  right: number
+): Vec2 {
+  const centerX = boss.x + boss.w / 2;
+  const offset = Math.max(-reach, Math.min(reach, dxToPlayer));
+  const x = Math.max(left + SLIME_IMPACT_RADIUS, Math.min(right - SLIME_IMPACT_RADIUS, centerX + offset));
+  const homeFloor = Math.round((boss.homeY + boss.h) / TILE_SIZE);
+  const landingTile = Math.floor(x / TILE_SIZE);
+  const floorRow = state.tiles.findIndex((row, index) => index >= homeFloor && isSolidTile(row[landingTile]));
+  return floorRow < 0 ? { x: boss.homeX + boss.w / 2, y: homeFloor * TILE_SIZE } : { x, y: floorRow * TILE_SIZE };
+}
+
+function resolveSlimeImpact(state: GameState, boss: EnemyState, audio: GameAudioEvents): void {
+  const { player } = state;
+  const violet = boss.phase === 2;
+  const crowned = boss.phase === 3;
+  const centerX = boss.x + boss.w / 2;
+  const floorY = boss.y + boss.h;
+  boss.state = 'recover';
+  boss.stateTimer = crowned ? 1.45 : violet ? 1.02 : 1.15;
+  boss.vx = 0;
+  boss.vy = 0;
+  state.shakeTimer = Math.max(state.shakeTimer, crowned ? 0.34 : 0.24);
+  state.shakeIntensity = Math.max(state.shakeIntensity, crowned ? 5.8 : 4.2);
+  audio.bossSlam = true;
+
+  if (Math.abs(player.x + player.w / 2 - centerX) <= SLIME_IMPACT_RADIUS &&
+      player.y + player.h > floorY - SLIME_IMPACT_RADIUS && player.y < floorY) {
+    damagePlayer(state, crowned ? 3 : 2, centerX, audio);
+  }
+  for (const direction of [-1, 1]) {
+    spawnSlimeProjectile(state, {
+      kind: 'slime_wave',
+      x: centerX + direction * 28,
+      y: floorY - 8,
+      vx: direction * (crowned ? 168 : violet ? 146 : 112),
+      vy: 0,
+      radius: violet || crowned ? 7 : 6,
+      damage: crowned ? 2 : 1,
+      life: 1.75,
+      color: crowned ? '#ffd859' : violet ? '#d482ff' : '#8ee66b',
+    });
+  }
+
+  if (violet && state.enemies.filter((enemy) => enemy.alive && enemy.encounterBossId === boss.id).length < 2) {
+    const direction = player.x < boss.x ? 1 : -1;
+    const tileX = Math.floor((centerX + direction * 48) / TILE_SIZE);
+    const leftTile = (state.level.bossArenaStartTileX ?? 0) + 1;
+    const helper = createEnemy(state.nextEntityId++, {
+      kind: 'slime_green',
+      tileX: Math.max(leftTile, Math.min(state.level.widthTiles - 4, tileX)),
+      tileY: Math.floor(floorY / TILE_SIZE) - 2,
+      patrolRadius: 8,
+    });
+    helper.encounterBossId = boss.id;
+    helper.vy = -130;
+    helper.vx = direction * 60;
+    state.enemies.push(helper);
+  }
+}
+
+function spawnSlimeProjectile(
+  state: GameState,
+  shot: Pick<Projectile, 'kind' | 'x' | 'y' | 'vx' | 'vy' | 'radius' | 'damage' | 'life' | 'color'>
+): void {
+  state.projectiles.push({
+    ...shot,
+    id: state.nextEntityId++,
+    maxLife: shot.life,
+    fromEnemy: true,
+    deflected: false,
+    pierceLeft: 0,
+    bouncesLeft: 0,
+    hitEnemyIds: [],
+  });
 }

@@ -4,11 +4,11 @@ import {
   evaluateAchievements,
   getWeaponDisplayName,
   JETT_ULTIMATES,
+  syncStateToSave,
 } from './saveSystem';
 import {
   BOSS_PHASE2_DIALOGUE,
   BOSS_PHASE3_DIALOGUE,
-  VICTORY_REUNION_DIALOGUE,
   WEAPON_CATALOG,
 } from './story';
 import {
@@ -33,6 +33,7 @@ import {
 
 export function isBossKind(kind: EnemyKind): boolean {
   return (
+    kind === 'rock_golem' ||
     kind === 'boss_slime' ||
     kind === 'boss_scarecrow' ||
     kind === 'boss_crab' ||
@@ -63,6 +64,7 @@ export function selectWeaponSlot(
   const { player } = state;
   if (!player.weapons[slot] || player.activeSlot === slot) return false;
   player.activeSlot = slot;
+  syncStateToSave(state);
   const wk = getActiveWeapon(player);
   const name = getWeaponDisplayName(wk, player.weaponLevels[wk] ?? 1);
   audio.switchWeapon = true;
@@ -303,6 +305,15 @@ export function triggerPlayerAttack(
 
   // Air Down-Slash Pogo (when airborne & holding Down with melee sword/hammer!)
   if (!player.onGround && downHeld && (weapon === 'sword' || weapon === 'hammer')) {
+    const feet = player.y + player.h;
+    if (state.bossTriggered && state.enemies.some((enemy) =>
+      enemy.alive && enemy.kind === 'boss_lava_lizard' &&
+      (enemy.state === 'recover' || enemy.state === 'staggered') &&
+      feet >= enemy.y - 60 && feet <= enemy.y + 9 &&
+      Math.abs(player.x + player.w / 2 - enemy.x - enemy.w / 2) <= enemy.w / 2 + 6
+    )) {
+      player.vy = Math.max(190, player.vy);
+    }
     player.isDownSlash = true;
     player.attackTimer = ATTACK_DURATION;
     player.attackCooldown = 0.24 * cdMul;
@@ -667,6 +678,7 @@ function handleBossPhaseTransition(
     boss.hp = 28;
     boss.state = 'recover';
     boss.stateTimer = 0.65;
+    boss.finalAttack = undefined;
     boss.vx = 0;
     boss.vy = -120;
     state.projectiles = state.projectiles.filter((p) => !p.fromEnemy);
@@ -703,6 +715,7 @@ function handleBossPhaseTransition(
     boss.hp = 34;
     boss.state = 'hover_cast';
     boss.stateTimer = 1.0;
+    boss.finalAttack = undefined;
     boss.vx = 0;
     boss.vy = -140;
     state.projectiles = state.projectiles.filter((p) => !p.fromEnemy);
@@ -721,6 +734,7 @@ function handleBossPhaseTransition(
         h: 14,
         bobPhase: 0,
         collected: false,
+        encounterBossId: boss.id,
       },
       {
         id: state.nextEntityId++,
@@ -731,6 +745,7 @@ function handleBossPhaseTransition(
         h: 14,
         bobPhase: 1.5,
         collected: false,
+        encounterBossId: boss.id,
       }
     );
 
@@ -750,13 +765,11 @@ function handleBossPhaseTransition(
   state.saveData.stats.totalKills += 1;
   state.saveData.stats.bossesDefeated += 1;
   state.projectiles = [];
-  for (const e of state.enemies) {
-    if (e.id !== boss.id) e.alive = false;
-  }
+  state.enemies = state.enemies.filter((enemy) => enemy.encounterBossId !== boss.id);
   state.hitStopTimer = 0.14;
   state.shakeTimer = 0.5;
   state.shakeIntensity = 6.0;
-  audio.victory = true;
+  audio.enemyDefeated = true;
 
   for (let i = 0; i < 42; i++) {
     const a = Math.random() * Math.PI * 2;
@@ -780,15 +793,11 @@ function handleBossPhaseTransition(
     return;
   }
 
-  state.xiaoJingFreed = true;
-  state.saveData.xiaoJingRescued = true;
-  state.cat.mood = 'love';
-  state.cat.moodTimer = 5;
   evaluateAchievements(state, audio);
-
-  state.dialogueQueue.push(...VICTORY_REUNION_DIALOGUE);
-  state.dialogueCharCount = 0;
-  state.dialoguePostAction = 'victory';
+  if (state.xiaoJingPos) {
+    state.bossTriggered = false;
+    state.xiaoJingRescueReady = true;
+  }
 }
 
 const RANDOM_ELITE_DROPS: WeaponKind[] = [
@@ -812,10 +821,30 @@ export function damageEnemy(
   customStunDuration = 1.25
 ): boolean {
   if (!enemy.alive) return false;
+  if (enemy.kind === 'rock_golem' && !state.bossTriggered) return false;
   if (swingId !== null && enemy.lastHitSwingId === swingId) return false;
 
   if (swingId !== null) {
     enemy.lastHitSwingId = swingId;
+  }
+
+  const guardedByClaws = enemy.kind === 'boss_crab' && enemy.state !== 'staggered' && knockDir !== enemy.facing;
+  if ((enemy.kind === 'boss_scarecrow' && enemy.state !== 'recover') || guardedByClaws) {
+    if (enemy.hitFlashTimer <= 0) {
+      enemy.hitFlashTimer = 0.16;
+      audio.armorBlock = true;
+      state.floatingTexts.push({
+        x: enemy.x + enemy.w / 2,
+        y: enemy.y - 5,
+        vy: -31,
+        text: guardedByClaws ? '钳盾挡住了' : '护甲',
+        color: '#d8e8ef',
+        size: 14,
+        life: 0.45,
+        maxLife: 0.45,
+      });
+    }
+    return false;
   }
 
   registerComboHit(state);
@@ -830,10 +859,17 @@ export function damageEnemy(
   if (state.player.comboCount >= 6 && finalCrit) {
     bonus += 1;
   }
-  const damage = baseDamage + bonus;
+  const exposedCore = enemy.kind === 'rock_golem' && enemy.state === 'staggered';
+  const crystalArmor = enemy.kind === 'rock_golem' && !exposedCore &&
+    (enemy.state !== 'recover' || enemy.golemAttack?.kind === 'boulder');
+  const hotArmor = enemy.kind === 'boss_lava_lizard' && enemy.state !== 'staggered';
+  const rawDamage = baseDamage + bonus;
+  const damage = crystalArmor || hotArmor
+    ? Math.max(1, Math.floor(rawDamage * (hotArmor && enemy.state === 'recover' ? 0.62 : 0.35)))
+    : exposedCore ? Math.ceil(rawDamage * 1.75) : rawDamage;
 
   // Charge Human-Cat Bond Energy!
-  addBondEnergy(state, finalCrit ? 7 : 5);
+  addBondEnergy(state, crystalArmor || hotArmor ? 2 : finalCrit ? 7 : 5);
 
   // Blessing: 生命草帽 (Vampiric heal on combo finisher / ultimate!)
   if (
@@ -865,26 +901,27 @@ export function damageEnemy(
 
   const knockScale = isBossKind(enemy.kind)
     ? 0.22
-    : enemy.kind === 'rock_golem'
-      ? 0.36
-      : finalCrit
-        ? 1.35
-        : 1;
-  enemy.vx = knockDir * 145 * knockScale;
+    : finalCrit ? 1.35 : 1;
   if (
-    enemy.kind !== 'crow' &&
-    enemy.kind !== 'boss_mushroom' &&
-    !(enemy.kind === 'boss_slime' && enemy.phase === 3)
+    enemy.kind !== 'boss_scarecrow' && enemy.kind !== 'boss_crab' && enemy.kind !== 'rock_golem' &&
+    enemy.kind !== 'boss_lava_lizard' && enemy.kind !== 'boss_slime'
   ) {
-    enemy.vy = Math.min(enemy.vy, -105 * knockScale);
+    enemy.vx = knockDir * 145 * knockScale;
+    if (
+      enemy.kind !== 'crow' &&
+      enemy.kind !== 'boss_mushroom'
+    ) {
+      enemy.vy = Math.min(enemy.vy, -105 * knockScale);
+    }
   }
 
   state.floatingTexts.push({
     x: enemy.x + enemy.w * 0.5,
     y: enemy.y - 5,
     vy: finalCrit ? -46 : -36,
-    text: finalCrit ? `暴击 -${damage}!` : `-${damage}`,
-    color: finalCrit ? '#ffdf59' : '#fff7cf',
+    text: crystalArmor ? `晶甲 -${damage}` : hotArmor ? `熔甲 -${damage}` :
+      exposedCore ? `晶核 -${damage}` : finalCrit ? `暴击 -${damage}!` : `-${damage}`,
+    color: crystalArmor ? '#c1e6ed' : exposedCore ? '#8ef5dc' : finalCrit ? '#ffdf59' : '#fff7cf',
     size: finalCrit ? 18 : 14,
     life: finalCrit ? 0.72 : 0.55,
     maxLife: finalCrit ? 0.72 : 0.55,
@@ -914,7 +951,7 @@ export function damageEnemy(
       return true;
     }
 
-    const isStageBoss = isBossKind(enemy.kind) || enemy.kind === 'rock_golem';
+    const isStageBoss = isBossKind(enemy.kind);
     enemy.alive = false;
     state.player.score += enemy.scoreValue;
     const baseCoins = isStageBoss ? 36 : enemy.isElite ? 12 : 5;
@@ -972,6 +1009,7 @@ export function damageEnemy(
         h: 14,
         bobPhase: 0,
         collected: false,
+        encounterBossId: enemy.encounterBossId,
       });
     }
 
@@ -1008,6 +1046,13 @@ export function damageEnemy(
     if (isStageBoss && !state.isBossRush) {
       if (state.level.stageBossKind === enemy.kind) {
         state.bossTriggered = false;
+        if (enemy.kind === 'boss_mushroom') {
+          state.projectiles = state.projectiles.filter((proj) => proj.kind !== 'spore_current');
+        } else if (enemy.kind === 'rock_golem') {
+          state.projectiles = state.projectiles.filter((proj) => proj.kind !== 'boulder' && proj.kind !== 'stalactite');
+        } else if (enemy.kind === 'boss_lava_lizard') {
+          state.projectiles = state.projectiles.filter((proj) => proj.kind !== 'magma_ball');
+        }
       }
       state.floatingTexts.push({
         x: enemy.x + enemy.w * 0.5,
@@ -1213,23 +1258,31 @@ export function resolveCombat(state: GameState, audio: GameAudioEvents): void {
       if (!enemy.alive) continue;
       if (isBossKind(enemy.kind) && !state.bossTriggered) continue;
       if (rectsOverlap(attackBox, enemy)) {
-        // Bonus pogo crit on Lava Lizard's back!
-        const lizardBackCrit = player.isDownSlash && enemy.kind === 'boss_lava_lizard';
+        const lizardBackCrit = player.isDownSlash && enemy.kind === 'boss_lava_lizard' &&
+          (enemy.state === 'recover' || enemy.state === 'staggered') && player.y + player.h < enemy.y + 9 &&
+          Math.abs(player.x + player.w / 2 - enemy.x - enemy.w / 2) < enemy.w / 2;
+        const breaksBack = lizardBackCrit && enemy.state === 'recover' &&
+          enemy.lastHitSwingId !== player.attackSwingId;
+        if (breaksBack) {
+          enemy.state = 'staggered';
+          enemy.stateTimer = 2.15;
+        }
         const hit = damageEnemy(
           state,
           enemy,
-          meleeDmg + (lizardBackCrit ? 2 : 0),
+          meleeDmg + (lizardBackCrit ? 6 : 0),
           player.facing,
           player.attackSwingId,
           audio,
           isFinisher || lizardBackCrit,
           isHammer,
-          isFinisher,
+          isFinisher || lizardBackCrit,
           isHammer && wLv >= 3 ? 2.5 : 1.25
         );
         if (hit && player.isDownSlash) {
           hitSomethingBelow = true;
           pogoLightningTarget = enemy;
+          if (lizardBackCrit) audio.lavaBackStrike = true;
         }
       }
     }
@@ -1290,18 +1343,22 @@ export function resolveCombat(state: GameState, audio: GameAudioEvents): void {
 
     // Deflect enemy projectiles
     for (const proj of state.projectiles) {
-      if (!proj.fromEnemy || proj.deflected) continue;
+      if (!proj.fromEnemy || proj.deflected || proj.kind === 'spore_current' ||
+          proj.kind === 'boulder' || proj.kind === 'stalactite' || proj.kind === 'magma_ball') continue;
+      const isSeaWave = proj.kind === 'sea_wave';
+      const extraReach = isSeaWave ? 8 : 0;
       const projRect: Rect = {
-        x: proj.x - proj.radius,
+        x: proj.x - proj.radius - extraReach,
         y: proj.y - proj.radius,
-        w: proj.radius * 2,
+        w: (proj.radius + extraReach) * 2,
         h: proj.radius * 2,
       };
+      if (isSeaWave && (proj.x - player.x - player.w / 2) * player.facing < 0) continue;
       if (rectsOverlap(attackBox, projRect)) {
         proj.fromEnemy = false;
         proj.deflected = true;
         proj.vx = player.facing * 225;
-        proj.vy = -22;
+        proj.vy = isSeaWave ? 0 : -22;
         proj.life = 1.4;
         proj.color = '#ffe57f';
         proj.damage = 4;
@@ -1357,6 +1414,12 @@ export function resolveCombat(state: GameState, audio: GameAudioEvents): void {
 
         const dir: 1 | -1 = proj.vx >= 0 ? 1 : -1;
         const isHammerWave = proj.kind === 'shockwave' && proj.color === '#ffb84d';
+        if (enemy.kind === 'boss_crab' && proj.kind === 'sea_wave' && proj.deflected) {
+          enemy.state = 'staggered';
+          enemy.stateTimer = 1.65;
+          enemy.vx = 0;
+          audio.captainStagger = true;
+        }
         damageEnemy(
           state,
           enemy,
@@ -1418,6 +1481,10 @@ export function resolveCombat(state: GameState, audio: GameAudioEvents): void {
   for (const enemy of state.enemies) {
     if (!enemy.alive || enemy.stunTimer > 0) continue;
     if (isBossKind(enemy.kind) && !state.bossTriggered) continue;
+    if (((enemy.kind === 'boss_scarecrow' || enemy.kind === 'boss_mushroom' ||
+          enemy.kind === 'boss_slime' || enemy.kind === 'boss_lava_lizard') && enemy.state === 'recover') ||
+        ((enemy.kind === 'boss_crab' || enemy.kind === 'rock_golem' ||
+          enemy.kind === 'boss_lava_lizard') && enemy.state === 'staggered')) continue;
     const enemyHitbox: Rect = {
       x: enemy.x + 2,
       y: enemy.y + 2,
@@ -1425,7 +1492,9 @@ export function resolveCombat(state: GameState, audio: GameAudioEvents): void {
       h: enemy.h - 2,
     };
     if (rectsOverlap(playerHurtbox, enemyHitbox)) {
-      damagePlayer(state, enemy.contactDamage, enemy.x + enemy.w * 0.5, audio);
+      const bossCharge = (enemy.kind === 'boss_scarecrow' || enemy.kind === 'boss_crab' ||
+        enemy.kind === 'boss_lava_lizard') && enemy.state === 'charge';
+      damagePlayer(state, enemy.contactDamage + (bossCharge ? 1 : 0), enemy.x + enemy.w * 0.5, audio);
       break;
     }
   }

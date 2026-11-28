@@ -519,7 +519,10 @@ export class SoundEngine {
         this.playTone(f, 0.14, 'sine', 0.085, undefined, i * 0.07, true)
       );
     }
-    if (events.clueFound || events.sealOpen) {
+    if (events.shellWhistle) {
+      this.playTone(880, 0.19, 'sine', 0.085, 1046);
+      this.playTone(1175, 0.26, 'sine', 0.075, 1046, 0.17, true);
+    } else if (events.clueFound || events.sealOpen) {
       [523, 659, 784, 988, 1046].forEach((f, i) =>
         this.playTone(f, 0.16, 'triangle', 0.085, undefined, i * 0.08, true)
       );
@@ -576,6 +579,74 @@ export class SoundEngine {
       this.playTone(110, 0.45, 'sawtooth', 0.09, 75);
       this.playTone(220, 0.38, 'triangle', 0.08, 330, 0.16, true);
       this.playNoise(0.22, 600, 0.07, 0.1);
+    }
+    if (events.scarecrowWindup === 'charge') {
+      this.playNoise(0.16, 1050, 0.048);
+      this.playTone(186, 0.23, 'triangle', 0.06, 330, 0.04);
+    } else if (events.scarecrowWindup === 'toss') {
+      this.playTone(392, 0.11, 'triangle', 0.05, 523);
+      this.playTone(587, 0.13, 'triangle', 0.06, 784, 0.10);
+    }
+    if (events.scarecrowLand) {
+      this.playNoise(0.1, 800, 0.065);
+      this.playTone(120, 0.09, 'triangle', 0.058, 65);
+    }
+    if (events.armorBlock) {
+      this.playTone(610, 0.08, 'triangle', 0.06, 420);
+    }
+    if (events.captainWindup === 'slam') {
+      this.playTone(180, 0.22, 'triangle', 0.07, 80);
+      this.playNoise(0.27, 640, 0.045, 0.1);
+    } else if (events.captainWindup === 'charge') {
+      this.playTone(328, 0.10, 'triangle', 0.06, 480);
+      this.playTone(424, 0.09, 'triangle', 0.06, 635, 0.12);
+    }
+    if (events.captainStagger) {
+      this.playTone(820, 0.12, 'triangle', 0.09, 420);
+      this.playNoise(0.18, 2050, 0.07);
+    }
+    if (events.queenWindup) {
+      const base = events.queenWindup === 'floor' ? 294 : 587;
+      [base, base * 1.25, base * 1.5].forEach((pitch, i) =>
+        this.playTone(pitch, 0.19, 'sine', 0.067, undefined, i * 0.09, true)
+      );
+    }
+    if (events.queenBlink) {
+      this.playNoise(0.28, 1680, 0.045);
+      this.playTone(1175, 0.22, 'sine', 0.062, 587, 0.035, true);
+    }
+    if (events.golemWindup === 'slam') {
+      this.playTone(131, 0.24, 'triangle', 0.07, 70);
+      this.playTone(156, 0.18, 'triangle', 0.058, 88, 0.15);
+    } else if (events.golemWindup === 'boulder') {
+      this.playNoise(0.24, 730, 0.065);
+    }
+    if (events.golemSeam) {
+      [620, 945, 1340].forEach((pitch, i) =>
+        this.playTone(pitch, 0.20, 'triangle', 0.085, pitch * 0.8, 0.045 * i, true)
+      );
+    }
+    if (events.lavaWindup === 'rush') {
+      this.playNoise(0.25, 1130, 0.053);
+      this.playTone(190, 0.17, 'triangle', 0.07, 340, 0.13);
+    } else if (events.lavaWindup === 'embers') {
+      this.playTone(460, 0.16, 'sine', 0.07, 280);
+      this.playNoise(0.24, 1750, 0.055, 0.15);
+    }
+    if (events.lavaBackStrike) {
+      this.playTone(760, 0.18, 'triangle', 0.09, 1180);
+      this.playNoise(0.13, 1940, 0.06);
+    }
+    if (events.finalWindup) {
+      const dive = events.finalWindup === 'dive';
+      const stars = events.finalWindup === 'stars';
+      this.playTone(stars ? 658 : dive ? 480 : 185, 0.25, 'triangle', 0.075, stars ? 880 : dive ? 190 : 112);
+      this.playNoise(0.18, stars ? 1830 : 740, 0.048, 0.08);
+    }
+    if (events.rescueXiaoJing) {
+      [392, 523, 659, 784].forEach((tone, i) =>
+        this.playTone(tone, 0.32, 'sine', 0.07, undefined, 0.08 * i, true)
+      );
     }
     if (events.blessingPick) {
       [523, 659, 784, 1046, 1568].forEach((f, i) =>

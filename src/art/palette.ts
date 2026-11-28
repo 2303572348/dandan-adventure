@@ -239,12 +239,25 @@ export const BIOME_PALETTES: Record<BiomeId, BiomePalette> = {
   },
 };
 
+export const BIOME_ATMOSPHERE = {
+  farm: { mist: 'rgba(255,225,175,0.34)', edge: 'rgba(63,41,42,0.17)', dust: '#e0bd8c', accent: '#ffd8e5' },
+  dock: { mist: 'rgba(209,253,248,0.39)', edge: 'rgba(17,69,108,0.18)', dust: '#f1d89d', accent: '#f9f3cc' },
+  forest: { mist: 'rgba(114,201,180,0.24)', edge: 'rgba(14,20,53,0.25)', dust: '#a4b396', accent: '#a4f6bf' },
+  mine: { mist: 'rgba(132,143,224,0.24)', edge: 'rgba(13,12,42,0.25)', dust: '#a6acd0', accent: '#97eaff' },
+  volcano: { mist: 'rgba(255,140,73,0.29)', edge: 'rgba(50,12,27,0.21)', dust: '#c69178', accent: '#ffab67' },
+  ruins: { mist: 'rgba(255,181,121,0.30)', edge: 'rgba(60,24,52,0.21)', dust: '#d8b08a', accent: '#f7d186' },
+} satisfies Record<BiomeId, { mist: string; edge: string; dust: string; accent: string }>;
+
 export const UI_COLORS = {
   woodOutline: '#3f1e0f',
   woodDark: '#6e3819',
   woodMid: '#a96228',
   woodLight: '#df9d4e',
   woodShine: '#f7cf86',
+  woodGrain: '#b67943',
+  parchmentGlaze: 'rgba(255, 250, 224, 0.44)',
+  wellDark: '#553125',
+  wellLight: '#a67448',
   parchmentLight: '#fbf0d3',
   parchmentMid: '#f2dcad',
   parchmentDark: '#d8b77b',

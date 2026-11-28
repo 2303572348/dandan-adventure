@@ -15,6 +15,7 @@ import { applyBlessingChoice } from './game/blessings';
 import { isBossKind } from './game/combat';
 import {
   createGameState,
+  createTitleState,
   enterHomestead,
   extractProgress,
   startBossRush,
@@ -56,7 +57,7 @@ function pointInRect(x: number, y: number, r: Rect): boolean {
 const input = new InputManager(canvas);
 const sound = new SoundEngine();
 const renderer = new GameRenderer();
-const state = createGameState(0, 'title');
+const state = createTitleState();
 const editorState = createEditorState(state.saveData.customLevels[0] ?? null);
 
 function updateSoundButtonLabel(): void {
@@ -92,7 +93,7 @@ const touchControls = new TouchControlsController(
 function fitCanvasSize(): void {
   const mobile = touchControls.isEnabled();
   const isPortrait = window.innerHeight > window.innerWidth;
-  const padX = mobile ? 8 : 28;
+  const padX = mobile ? (isPortrait ? 16 : 8) : 28;
   const padY = mobile ? (isPortrait ? 250 : 10) : 68;
   const maxW = Math.max(300, window.innerWidth - padX);
   const maxH = Math.max(180, window.innerHeight - padY);
@@ -343,6 +344,10 @@ function frame(now: number): void {
         uiAudio.switchWeapon = true;
       } else if (btn.id === 'resume_game') {
         state.mode = 'playing';
+      } else if (btn.id === 'confirm_transition') {
+        snapshot.confirmPressed = true;
+      } else if (btn.id === 'restart_stage') {
+        snapshot.restartPressed = true;
       } else if (state.mode === 'editor') {
         handleEditorButton(btn.id, uiAudio);
       } else if (state.homesteadModal !== null) {
@@ -416,7 +421,7 @@ function frame(now: number): void {
   touchControls.syncWithState(state);
 
   const activeBoss = state.enemies.find(
-    (e) => e.alive && (isBossKind(e.kind) || (state.isBossRush && e.kind === 'rock_golem'))
+    (e) => e.alive && isBossKind(e.kind)
   );
   const bossPhase: 0 | 1 | 2 | 3 =
     state.bossTriggered && activeBoss ? activeBoss.phase : 0;
@@ -431,7 +436,7 @@ function frame(now: number): void {
 
   ctx.save();
   ctx.setTransform(currentDpr, 0, 0, currentDpr, 0, 0);
-  renderer.render(ctx, state, editorState);
+  renderer.render(ctx, state, editorState, touchControls.isEnabled());
   ctx.restore();
 
   requestAnimationFrame(frame);
