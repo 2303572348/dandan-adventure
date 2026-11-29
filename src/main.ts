@@ -1,11 +1,6 @@
 import {
-  EDITOR_VISIBLE_COLS,
-  screenToEditorTile,
-} from './art/editorRenderer';
-import {
   GameRenderer,
   TITLE_BOSSRUSH_BTN,
-  TITLE_EDITOR_BTN,
   TITLE_HOMESTEAD_BTN,
   TITLE_LEVEL_CARDS,
   TITLE_START_BTN,
@@ -19,25 +14,11 @@ import {
   enterHomestead,
   extractProgress,
   startBossRush,
-  startCustomLevel,
   startNewGame,
   stepGame,
 } from './game/gameEngine';
 import { handleHomesteadButton } from './game/homestead';
-import {
-  cloneCustomLevel,
-  createBlankCustomLevel,
-  createEditorState,
-  createSampleBossBrawlLevel,
-  createSamplePogoLevel,
-  decodeLevelShareCode,
-  EditorBrush,
-  encodeLevelShareCode,
-  eraseAtTile,
-  paintAtTile,
-} from './game/levelEditor';
-import { persistSaveData } from './game/saveSystem';
-import { BiomeId, GameAudioEvents, HD_HEIGHT, HD_WIDTH, Rect } from './game/types';
+import { GameAudioEvents, HD_HEIGHT, HD_WIDTH, Rect } from './game/types';
 import { InputManager } from './input/inputManager';
 import { TouchControlsController } from './input/touchControls';
 
@@ -58,7 +39,6 @@ const input = new InputManager(canvas);
 const sound = new SoundEngine();
 const renderer = new GameRenderer();
 const state = createTitleState();
-const editorState = createEditorState(state.saveData.customLevels[0] ?? null);
 
 function updateSoundButtonLabel(): void {
   const muted = sound.isMuted();
@@ -118,59 +98,6 @@ document.addEventListener('fullscreenchange', () => {
   }
 });
 
-// Unified Pointer Events for Drag-Painting in Creative Workshop Level Editor (Mouse + Touch Finger!)
-let editorPointerDown: 'none' | 'paint' | 'erase' = 'none';
-let editorActivePointerId: number | null = null;
-
-function canvasEventToHD(e: PointerEvent): { x: number; y: number } {
-  const rect = canvas.getBoundingClientRect();
-  return {
-    x: ((e.clientX - rect.left) / rect.width) * HD_WIDTH,
-    y: ((e.clientY - rect.top) / rect.height) * HD_HEIGHT,
-  };
-}
-
-canvas.addEventListener('pointerdown', (e) => {
-  sound.unlock();
-  if (state.mode !== 'editor') return;
-  const pt = canvasEventToHD(e);
-  const cell = screenToEditorTile(pt.x, pt.y, editorState);
-  if (!cell) return;
-  editorActivePointerId = e.pointerId;
-  canvas.setPointerCapture?.(e.pointerId);
-  if (e.button === 2) {
-    editorPointerDown = 'erase';
-    eraseAtTile(editorState, cell.tx, cell.ty);
-  } else {
-    editorPointerDown = 'paint';
-    paintAtTile(editorState, cell.tx, cell.ty);
-  }
-});
-
-canvas.addEventListener('pointermove', (e) => {
-  if (state.mode !== 'editor' || editorPointerDown === 'none') return;
-  if (editorActivePointerId !== null && e.pointerId !== editorActivePointerId) return;
-  const pt = canvasEventToHD(e);
-  const cell = screenToEditorTile(pt.x, pt.y, editorState);
-  if (!cell) return;
-  if (editorPointerDown === 'erase') {
-    eraseAtTile(editorState, cell.tx, cell.ty);
-  } else if (
-    ['erase', 'ground', 'brick', 'wood', 'mushroom_plat', 'water', 'lava'].includes(
-      editorState.brush
-    )
-  ) {
-    paintAtTile(editorState, cell.tx, cell.ty);
-  }
-});
-
-const stopEditorPointer = () => {
-  editorPointerDown = 'none';
-  editorActivePointerId = null;
-};
-window.addEventListener('pointerup', stopEditorPointer);
-window.addEventListener('pointercancel', stopEditorPointer);
-
 const unlockAudio = () => sound.unlock();
 window.addEventListener('keydown', unlockAudio, { once: true });
 window.addEventListener('pointerdown', unlockAudio, { once: true });
@@ -188,109 +115,6 @@ mobileBtn?.addEventListener('click', () => {
 
 fsBtn?.addEventListener('click', toggleFullscreen);
 
-function handleEditorButton(btnId: string, audio: GameAudioEvents): void {
-  if (btnId.startsWith('ed_biome:')) {
-    editorState.data.biome = btnId.slice('ed_biome:'.length) as BiomeId;
-    audio.switchWeapon = true;
-    return;
-  }
-  if (btnId.startsWith('ed_brush:')) {
-    editorState.brush = btnId.slice('ed_brush:'.length) as EditorBrush;
-    editorState.pendingPipeStart = null;
-    audio.switchWeapon = true;
-    return;
-  }
-  if (btnId === 'ed_scroll_left') {
-    editorState.scrollTileX = Math.max(0, editorState.scrollTileX - 10);
-    return;
-  }
-  if (btnId === 'ed_scroll_right') {
-    editorState.scrollTileX = Math.min(
-      Math.max(0, editorState.data.widthTiles - EDITOR_VISIBLE_COLS),
-      editorState.scrollTileX + 10
-    );
-    return;
-  }
-  if (btnId === 'ed_sample1') {
-    editorState.data = createSamplePogoLevel();
-    editorState.scrollTileX = 0;
-    editorState.statusMessage = '已加载官方范例：马里奥下劈试炼！点「▶ 一键试玩」体验！';
-    audio.switchWeapon = true;
-    return;
-  }
-  if (btnId === 'ed_sample2') {
-    editorState.data = createSampleBossBrawlLevel();
-    editorState.scrollTileX = 0;
-    editorState.statusMessage = '已加载官方范例：火山双王大乱斗！';
-    audio.switchWeapon = true;
-    return;
-  }
-  if (btnId === 'ed_clear') {
-    editorState.data = createBlankCustomLevel('空白新冒险', editorState.data.biome);
-    editorState.scrollTileX = 0;
-    editorState.statusMessage = '已重置为空白平地画布！';
-    audio.crateBreak = true;
-    return;
-  }
-  if (btnId.startsWith('ed_save:')) {
-    const slot = Number(btnId.slice('ed_save:'.length));
-    if (slot >= 0 && slot < 3) {
-      state.saveData.customLevels[slot] = cloneCustomLevel(editorState.data);
-      persistSaveData(state.saveData);
-      editorState.statusMessage = `✦ 已成功保存到工坊本地槽位 #${slot + 1}！ ✦`;
-      audio.coinSpend = true;
-    }
-    return;
-  }
-  if (btnId.startsWith('ed_load:')) {
-    const slot = Number(btnId.slice('ed_load:'.length));
-    const saved = state.saveData.customLevels[slot];
-    if (saved) {
-      editorState.data = cloneCustomLevel(saved);
-      editorState.scrollTileX = 0;
-      editorState.statusMessage = `✦ 已读取工坊槽位 #${slot + 1}：${saved.name}`;
-      audio.switchWeapon = true;
-    } else {
-      editorState.statusMessage = `槽位 #${slot + 1} 还是空的哦！`;
-    }
-    return;
-  }
-  if (btnId === 'ed_export') {
-    const code = encodeLevelShareCode(editorState.data);
-    void navigator.clipboard?.writeText(code).catch(() => {});
-    window.prompt('复制下面的《蛋蛋闯关记》关卡分享码发给朋友吧（已尝试自动复制）:', code);
-    editorState.statusMessage = '✦ 关卡分享码已生成！发给朋友点「📥 导入码」就能玩！';
-    audio.coinSpend = true;
-    return;
-  }
-  if (btnId === 'ed_import') {
-    const raw = window.prompt('请粘贴朋友发来的 DDLV5:... 关卡分享码：');
-    if (raw) {
-      const decoded = decodeLevelShareCode(raw);
-      if (decoded) {
-        editorState.data = decoded;
-        editorState.scrollTileX = 0;
-        editorState.statusMessage = `✦ 成功导入关卡：${decoded.name}！点击「▶ 一键试玩」！`;
-        audio.achievement = true;
-      } else {
-        editorState.statusMessage = '分享码格式无效，请检查是否复制完整！';
-      }
-    }
-    return;
-  }
-  if (btnId === 'ed_play') {
-    const fresh = startCustomLevel(cloneCustomLevel(editorState.data), extractProgress(state));
-    Object.assign(state, fresh);
-    audio.jump = true;
-    return;
-  }
-  if (btnId === 'ed_exit') {
-    const fresh = enterHomestead(extractProgress(state));
-    Object.assign(state, fresh);
-    audio.jump = true;
-  }
-}
-
 let lastTime = performance.now();
 
 function frame(now: number): void {
@@ -306,13 +130,6 @@ function frame(now: number): void {
   const click = input.consumeClick();
   const snapshot = input.poll();
   const uiAudio: GameAudioEvents = {};
-
-  // Keyboard smooth pan inside Level Editor
-  if (state.mode === 'editor') {
-    const maxScroll = Math.max(0, editorState.data.widthTiles - EDITOR_VISIBLE_COLS);
-    if (snapshot.left) editorState.scrollTileX = Math.max(0, editorState.scrollTileX - 1);
-    if (snapshot.right) editorState.scrollTileX = Math.min(maxScroll, editorState.scrollTileX + 1);
-  }
 
   // Mobile tap anywhere to close Journal smoothly!
   if (click && state.journalOpen) {
@@ -336,20 +153,13 @@ function frame(now: number): void {
         const idx = Number(btn.id.slice('blessing:'.length));
         applyBlessingChoice(state, idx, uiAudio);
       } else if (btn.id === 'go_homestead') {
-        const fresh = enterHomestead(extractProgress(state));
-        Object.assign(state, fresh);
-        uiAudio.jump = true;
-      } else if (btn.id === 'back_to_editor') {
-        state.mode = 'editor';
-        uiAudio.switchWeapon = true;
+        snapshot.homesteadPressed = true;
       } else if (btn.id === 'resume_game') {
         state.mode = 'playing';
       } else if (btn.id === 'confirm_transition') {
         snapshot.confirmPressed = true;
       } else if (btn.id === 'restart_stage') {
         snapshot.restartPressed = true;
-      } else if (state.mode === 'editor') {
-        handleEditorButton(btn.id, uiAudio);
       } else if (state.homesteadModal !== null) {
         const res = handleHomesteadButton(state, btn.id, uiAudio);
         if (res.type === 'launch_stage') {
@@ -359,9 +169,6 @@ function frame(now: number): void {
         } else if (res.type === 'start_boss_rush') {
           const fresh = startBossRush(extractProgress(state), uiAudio);
           Object.assign(state, fresh);
-        } else if (res.type === 'open_editor') {
-          state.mode = 'editor';
-          uiAudio.switchWeapon = true;
         }
       }
       break;
@@ -400,11 +207,6 @@ function frame(now: number): void {
       Object.assign(state, fresh);
       snapshot.confirmPressed = false;
       snapshot.attackPressed = false;
-    } else if (!clickedCard && pointInRect(click.x, click.y, TITLE_EDITOR_BTN)) {
-      state.mode = 'editor';
-      snapshot.confirmPressed = false;
-      snapshot.attackPressed = false;
-      uiAudio.switchWeapon = true;
     }
   } else if (state.mode === 'title' && snapshot.selectLevelIndex !== null) {
     if (snapshot.selectLevelIndex !== state.selectedTitleLevel) {
@@ -436,7 +238,7 @@ function frame(now: number): void {
 
   ctx.save();
   ctx.setTransform(currentDpr, 0, 0, currentDpr, 0, 0);
-  renderer.render(ctx, state, editorState, touchControls.isEnabled());
+  renderer.render(ctx, state, touchControls.isEnabled());
   ctx.restore();
 
   requestAnimationFrame(frame);

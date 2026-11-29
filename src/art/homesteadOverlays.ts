@@ -14,7 +14,7 @@ import {
 } from '../game/saveSystem';
 import { GameState, HD_HEIGHT, HD_WIDTH, Rect } from '../game/types';
 import { UI_COLORS } from './palette';
-import { drawPixelText, drawStardewPanel } from './pixelRenderer';
+import { drawItemWell, drawPixelGlow, drawPixelLine, drawPixelSlashArc, drawPixelText, drawStardewPanel } from './pixelRenderer';
 import { SpriteAtlas } from './sprites';
 
 export interface UIButton {
@@ -36,8 +36,27 @@ function drawBtn(
   fontSize = 14
 ): void {
   drawStardewPanel(ctx, x, y, w, h, bg);
-  drawPixelText(ctx, label, x + w / 2, y + Math.round((h - fontSize) / 2) - 1, textColor, fontSize, 'center', '');
+  ctx.fillStyle = 'rgba(255, 252, 224, 0.46)';
+  ctx.fillRect(x + 8, y + 7, w - 16, 1);
+  ctx.fillStyle = 'rgba(104, 53, 33, 0.15)';
+  ctx.fillRect(x + 8, y + h - 8, w - 16, 1);
+  drawPixelText(ctx, label, x + w / 2, y + Math.round((h - fontSize) / 2) - 1, textColor, fontSize, 'center', '', w - 20);
   buttons.push({ id, rect: { x, y, w, h } });
+}
+
+function drawPixelGem(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, color: string): void {
+  ctx.fillStyle = '#5b3040';
+  ctx.fillRect(x - size * 2, y - size * 3, size * 4, size * 6);
+  ctx.fillRect(x - size * 3, y - size * 2, size * 6, size * 4);
+  ctx.fillStyle = color;
+  ctx.fillRect(x - size * 2, y - size * 2, size * 4, size * 4);
+  ctx.fillRect(x - size, y - size * 3 + 2, size * 2, size * 6 - 4);
+  ctx.fillStyle = '#fff7ce';
+  ctx.fillRect(x - size, y - size * 2, size, size);
+  ctx.fillRect(x - size * 2, y - size, size, size);
+  ctx.fillStyle = 'rgba(58, 30, 62, 0.25)';
+  ctx.fillRect(x, y + size, size * 2, size);
+  ctx.fillRect(x, y + size * 2, size, size - 2);
 }
 
 export function drawUltimateCutinHD(
@@ -52,21 +71,39 @@ export function drawUltimateCutinHD(
 
   ctx.save();
   ctx.globalAlpha = alpha;
-  // Dramatic diagonal speed-stripe cut-in banner!
-  ctx.fillStyle = 'rgba(18, 28, 52, 0.84)';
+  ctx.fillStyle = 'rgba(18, 22, 44, 0.88)';
   ctx.fillRect(0, 232, HD_WIDTH, 186);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 237, HD_WIDTH, 176);
+  ctx.clip();
+  const offset = Math.round((1 - ratio) * 160);
+  for (let x = -180; x < HD_WIDTH; x += 84) {
+    drawPixelLine(ctx, x + offset, 416, x + 104 + offset, 234, 'rgba(126, 242, 255, 0.15)', 2);
+  }
+  ctx.restore();
+  ctx.fillStyle = '#406583';
+  ctx.fillRect(0, 236, HD_WIDTH, 2);
+  ctx.fillStyle = '#ad763e';
+  ctx.fillRect(0, 411, HD_WIDTH, 2);
   ctx.fillStyle = '#7ef2ff';
-  ctx.fillRect(0, 232, HD_WIDTH, 5);
+  ctx.fillRect(0, 232, HD_WIDTH, 3);
   ctx.fillStyle = '#ffe566';
-  ctx.fillRect(0, 413, HD_WIDTH, 5);
+  ctx.fillRect(0, 415, HD_WIDTH, 3);
 
+  drawStardewPanel(ctx, 211, 248, 162, 151, '#293450');
+  drawStardewPanel(ctx, 897, 248, 162, 151, '#293450');
+  drawPixelGlow(ctx, 285, 324, 57, 'honey', 0.40);
+  drawPixelGlow(ctx, 978, 324, 57, 'aqua', 0.40);
+  drawPixelSlashArc(ctx, 280, 321, 1, 0.26 + (1 - ratio) * 0.7, 53,
+    '#fff0a6', '#e69b59', state.player.ultimateKind === 'meteor');
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(atlas.dandan.attack[1].normal, 230, 260, 128, 114);
-  ctx.drawImage(atlas.cat.pounce.normal, 910, 272, 134, 96);
+  ctx.drawImage(atlas.dandan.attack[1].normal, 231, 270, 120, 100);
+  ctx.drawImage(atlas.cat.pounce.flipped, 918, 292, 120, 80);
 
-  drawPixelText(ctx, '✦ 人 猫 合 体 奥 义 ✦', 640, 264, '#8ef7ff', 24, 'center', '#1b1429');
-  drawPixelText(ctx, meta.name, 640, 310, '#ffe86b', 46, 'center', '#4a1b10');
-  drawPixelText(ctx, meta.desc, 640, 374, '#fff8dc', 16, 'center', '#1b1429');
+  drawPixelText(ctx, '人猫合体奥义', 640, 263, '#8ef7ff', 22, 'center', '#1b1429');
+  drawPixelText(ctx, meta.name, 640, 304, '#ffe86b', 46, 'center', '#4a1b10', 490, '#352245');
+  drawPixelText(ctx, meta.desc, 640, 371, '#fff8dc', 16, 'center', '#1b1429', 488);
   ctx.restore();
 }
 
@@ -80,19 +117,30 @@ export function drawBossIntroLetterboxHD(
   const alpha = progress > 0.82 ? (1 - progress) / 0.18 : Math.min(1, progress * 6);
 
   ctx.save();
-  ctx.fillStyle = '#120a0d';
-  ctx.fillRect(0, 0, HD_WIDTH, Math.round(barH));
-  ctx.fillRect(0, HD_HEIGHT - Math.round(barH), HD_WIDTH, Math.round(barH));
+  const bar = Math.max(0, Math.round(barH));
+  ctx.fillStyle = '#10090e';
+  ctx.fillRect(0, 0, HD_WIDTH, bar);
+  ctx.fillRect(0, HD_HEIGHT - bar, HD_WIDTH, bar);
+  if (bar >= 4) {
+    ctx.fillStyle = '#362032';
+    ctx.fillRect(0, bar - 2, HD_WIDTH, 2);
+    ctx.fillRect(0, HD_HEIGHT - bar, HD_WIDTH, 2);
+  }
 
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
   ctx.fillStyle = 'rgba(26, 10, 18, 0.72)';
   ctx.fillRect(0, 276, HD_WIDTH, 136);
-  ctx.fillStyle = '#ff5e7e';
-  ctx.fillRect(0, 276, HD_WIDTH, 4);
-  ctx.fillRect(0, 408, HD_WIDTH, 4);
-  drawPixelText(ctx, '⚔ WARNING · 强敌来袭 ⚔', 640, 290, '#ff8599', 18, 'center', '#1c080c');
-  drawPixelText(ctx, state.bossIntroTitle, 640, 322, '#ffe873', 36, 'center', '#3b1018');
-  drawPixelText(ctx, state.bossIntroSubtitle, 640, 372, '#fff5d6', 17, 'center', '#1c080c');
+  ctx.fillStyle = '#983d55';
+  ctx.fillRect(0, 276, HD_WIDTH, 2);
+  ctx.fillRect(0, 410, HD_WIDTH, 2);
+  ctx.fillStyle = '#ff8d90';
+  ctx.fillRect(420, 276, 440, 2);
+  ctx.fillRect(420, 410, 440, 2);
+  drawPixelGem(ctx, 413, 344, 5, '#ec557c');
+  drawPixelGem(ctx, 867, 344, 5, '#ec557c');
+  drawPixelText(ctx, '强敌来袭', 640, 289, '#ff8599', 18, 'center', '#1c080c');
+  drawPixelText(ctx, state.bossIntroTitle, 640, 320, '#ffe873', 36, 'center', '#3b1018', 400, '#3b1018');
+  drawPixelText(ctx, state.bossIntroSubtitle, 640, 372, '#fff5d6', 17, 'center', '#1c080c', 420);
   ctx.restore();
 }
 
@@ -106,16 +154,31 @@ export function drawAchievementToastsHD(
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
   drawStardewPanel(ctx, 430, 136, 420, 66, '#fff4bd');
-  drawPixelText(ctx, '🏆 成就解锁！', 640, 146, '#a85410', 15, 'center', '');
+  drawItemWell(ctx, 443, 145, 48, 48, '#e4c184', true);
+  ctx.fillStyle = '#88501c';
+  ctx.fillRect(453, 154, 28, 9);
+  ctx.fillRect(457, 152, 20, 16);
+  ctx.fillRect(465, 168, 4, 8);
+  ctx.fillRect(459, 176, 16, 4);
+  ctx.fillStyle = '#f9c451';
+  ctx.fillRect(455, 156, 24, 4);
+  ctx.fillRect(459, 154, 16, 10);
+  ctx.fillRect(461, 164, 12, 3);
+  ctx.fillRect(466, 167, 2, 9);
+  ctx.fillStyle = '#fff1a6';
+  ctx.fillRect(460, 154, 4, 8);
+  ctx.fillRect(461, 176, 12, 1);
+  drawPixelText(ctx, '成就解锁', 506, 147, '#a85410', 14, 'left', '');
   drawPixelText(
     ctx,
     `${toast.title}  (+${toast.reward} 金币)`,
-    640,
-    170,
+    506,
+    169,
     '#2e6e1d',
     18,
-    'center',
-    ''
+    'left',
+    '',
+    326
   );
   ctx.restore();
 }
@@ -130,10 +193,10 @@ export function drawBlessingDraftModalHD(
   ctx.fillRect(0, 0, HD_WIDTH, HD_HEIGHT);
 
   drawStardewPanel(ctx, 130, 118, 1020, 484, '#f8e9c6');
-  drawPixelText(ctx, '✦ 祝 尼 魔 星 露 祝 福 · 三 选 一 ✦', 640, 144, '#7a2f15', 28, 'center', '');
+  drawPixelText(ctx, '祝尼魔星露祝福 · 三选一', 640, 144, '#7a2f15', 28, 'center', '');
   drawPixelText(
     ctx,
-    '点击卡片或按数字键 [1] / [2] / [3] 选取一项强力流派词条（本轮闯关持续叠加！）',
+    '点击卡片或按 [1] / [2] / [3] 选择祝福，本轮闯关可叠加',
     640,
     184,
     UI_COLORS.inkWarm,
@@ -153,30 +216,24 @@ export function drawBlessingDraftModalHD(
     const cy = 228;
     drawStardewPanel(ctx, cx, cy, cardW, cardH, '#fff7df');
 
-    // Accent header bar
+    drawItemWell(ctx, cx + 12, cy + 12, cardW - 24, 38, meta.accent, true);
+    drawPixelText(ctx, meta.tag, cx + cardW / 2, cy + 21, '#351d20', 17, 'center', '');
+    drawPixelGlow(ctx, cx + cardW / 2, cy + 108, 45, 'honey', 0.38);
+    drawPixelGem(ctx, cx + cardW / 2, cy + 108, 9, meta.accent);
+    ctx.fillStyle = '#fff9da';
+    ctx.fillRect(cx + cardW / 2 - 2, cy + 100, 4, 16);
+    ctx.fillRect(cx + cardW / 2 - 7, cy + 106, 14, 4);
+
+    drawPixelText(ctx, meta.name, cx + cardW / 2, cy + 153, '#6e2812', 23, 'center', '');
     ctx.fillStyle = meta.accent;
-    ctx.fillRect(cx + 10, cy + 10, cardW - 20, 44);
-    drawPixelText(ctx, `[${idx + 1}] ${meta.tag}祝福`, cx + cardW / 2, cy + 20, '#29150c', 18, 'center', '#fff8e0');
+    ctx.fillRect(cx + 46, cy + 186, cardW - 92, 1);
 
-    // Glowing badge emblem
-    ctx.fillStyle = '#472515';
-    ctx.beginPath();
-    ctx.arc(cx + cardW / 2, cy + 114, 34, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = meta.accent;
-    ctx.beginPath();
-    ctx.arc(cx + cardW / 2, cy + 114, 28, 0, Math.PI * 2);
-    ctx.fill();
-    drawPixelText(ctx, '✦', cx + cardW / 2, cy + 96, '#fffdf0', 32, 'center', '#472515');
-
-    drawPixelText(ctx, meta.name, cx + cardW / 2, cy + 162, '#6e2812', 22, 'center', '');
-
-    // Wrap short Chinese lines nicely
     const desc = meta.desc;
-    const mid = Math.ceil(desc.length / 2);
-    if (desc.length > 14) {
-      drawPixelText(ctx, desc.slice(0, mid), cx + cardW / 2, cy + 202, UI_COLORS.inkDark, 15, 'center', '');
-      drawPixelText(ctx, desc.slice(mid), cx + cardW / 2, cy + 226, UI_COLORS.inkDark, 15, 'center', '');
+    const punctuation = desc.indexOf('，');
+    const mid = punctuation >= 8 && punctuation <= 19 ? punctuation + 1 : Math.ceil(desc.length / 2);
+    if (desc.length > 16) {
+      drawPixelText(ctx, desc.slice(0, mid), cx + cardW / 2, cy + 201, UI_COLORS.inkDark, 15, 'center', '', cardW - 42);
+      drawPixelText(ctx, desc.slice(mid), cx + cardW / 2, cy + 224, UI_COLORS.inkDark, 15, 'center', '', cardW - 42);
     } else {
       drawPixelText(ctx, desc, cx + cardW / 2, cy + 210, UI_COLORS.inkDark, 15, 'center', '');
     }
@@ -217,13 +274,19 @@ export function drawHomesteadModalHD(
   const mw = 1060;
   const mh = 608;
   drawStardewPanel(ctx, mx, my, mw, mh, '#f8e9c6');
+  ctx.fillStyle = 'rgba(137, 78, 41, 0.24)';
+  ctx.fillRect(mx + 24, my + 78, mw - 48, 1);
+  ctx.fillStyle = '#fff8de';
+  ctx.fillRect(mx + 24, my + 79, mw - 48, 1);
 
-  // Top-right coin & close button
-  drawPixelText(ctx, `💰 金币：${save.coins}`, mx + mw - 140, my + 24, '#a65710', 18, 'right', '');
+  ctx.imageSmoothingEnabled = false;
+  drawItemWell(ctx, mx + mw - 294, my + 16, 164, 36, '#efcc91');
+  ctx.drawImage(atlas.ui.coin.normal, mx + mw - 286, my + 24, 20, 20);
+  drawPixelText(ctx, `金币 ${save.coins}`, mx + mw - 140, my + 24, '#844413', 18, 'right', '', 114);
   drawBtn(ctx, buttons, 'close_modal', mx + mw - 116, my + 16, 94, 36, '✕ 关闭', '#e8a08a', '#4a1810', 14);
 
   if (modal === 'blacksmith') {
-    drawPixelText(ctx, '🔨 蛋 蛋 铁 匠 强 化 台', mx + 28, my + 20, '#7a2f15', 26, 'left', '');
+    drawPixelText(ctx, '蛋蛋铁匠强化台', mx + 28, my + 20, '#7a2f15', 26, 'left', '');
     drawPixelText(
       ctx,
       '升级武器解锁 Lv.3 质变觉醒特效，并自由搭配出门双武器槽 [1] / [2]！',
@@ -247,8 +310,8 @@ export function drawHomesteadModalHD(
       const inSlot1 = save.loadout[1] === wk;
 
       drawStardewPanel(ctx, cx, cy, 494, 152, unlocked ? '#fff6de' : '#e0caa0');
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(atlas.weapons[wk].normal, cx + 16, cy + 18, 42, 42);
+      drawItemWell(ctx, cx + 14, cy + 12, 46, 54, unlocked ? '#ecd09d' : '#cdb68e', inSlot0 || inSlot1);
+      ctx.drawImage(atlas.weapons[wk].normal, cx + 19, cy + 21, 36, 36);
 
       const stars = '★'.repeat(lv) + '☆'.repeat(3 - lv);
       drawPixelText(
@@ -338,7 +401,7 @@ export function drawHomesteadModalHD(
   if (modal === 'jett_nest') {
     const affLv = getJettAffinityLevel(save.jettAffinityXp);
     const nextXp = AFFINITY_THRESHOLDS[Math.min(affLv, AFFINITY_THRESHOLDS.length - 1)];
-    drawPixelText(ctx, '🐱 Jett 的 温 馨 猫 窝 小 店', mx + 28, my + 20, '#7a2f15', 26, 'left', '');
+    drawPixelText(ctx, 'Jett 的猫窝小店', mx + 28, my + 20, '#7a2f15', 26, 'left', '');
     drawPixelText(
       ctx,
       `当前亲密度：Lv.${affLv}/5 (经验 ${save.jettAffinityXp}${affLv < 5 ? `/${nextXp}` : ' MAX!'}) · 提升亲密度增加 Jett 扑击伤害与羁绊充能！`,
@@ -352,7 +415,7 @@ export function drawHomesteadModalHD(
 
     // Top row: Feed 小鱼干 + Switch Human-Cat Ultimate [R]
     drawStardewPanel(ctx, mx + 26, my + 86, 326, 152, '#fff5db');
-    ctx.imageSmoothingEnabled = false;
+    drawItemWell(ctx, mx + 42, my + 101, 80, 62, '#eccd9a');
     ctx.drawImage(atlas.cat.loaf[0].normal, mx + 46, my + 108, 72, 48);
     drawPixelText(ctx, '香烤小鱼干', mx + 130, my + 106, '#8a3214', 18, 'left', '');
     drawPixelText(ctx, '亲密经验 +30 ♥', mx + 130, my + 134, UI_COLORS.inkWarm, 14, 'left', '');
@@ -400,7 +463,7 @@ export function drawHomesteadModalHD(
     });
 
     // Bottom Grid: 6 Pixel Costumes!
-    drawPixelText(ctx, '🎀 Jett 像素衣橱（全关卡与过场实机同步佩戴！）', mx + 28, my + 256, '#7a2f15', 18, 'left', '');
+    drawPixelText(ctx, 'Jett 像素衣橱（关卡与过场同步佩戴）', mx + 28, my + 256, '#7a2f15', 18, 'left', '');
     JETT_COSTUMES.forEach((c, idx) => {
       const col = idx % 3;
       const row = Math.floor(idx / 3);
@@ -430,7 +493,7 @@ export function drawHomesteadModalHD(
   }
 
   if (modal === 'xiaojing_stall') {
-    drawPixelText(ctx, '🗣️ 小 井 的 碎 碎 念 杂 货 摊', mx + 28, my + 20, '#7a2f15', 26, 'left', '');
+    drawPixelText(ctx, '小井的碎碎念杂货摊', mx + 28, my + 20, '#7a2f15', 26, 'left', '');
     if (!save.xiaoJingRescued) {
       drawStardewPanel(ctx, mx + 120, my + 140, 820, 320, '#fff7df');
       drawPixelText(ctx, '（空荡荡的蓝白条纹摊位，桌上压着一张小井的字条）', 640, my + 190, '#8a4822', 20, 'center', '');
@@ -458,7 +521,7 @@ export function drawHomesteadModalHD(
       return;
     }
 
-    ctx.imageSmoothingEnabled = false;
+    drawItemWell(ctx, mx + 47, my + 87, 106, 102, '#e9c692');
     ctx.drawImage(atlas.xiaoJing.wave.normal, mx + 52, my + 90, 96, 96);
     drawStardewPanel(ctx, mx + 164, my + 90, 864, 96, '#fff8e0');
     drawPixelText(
@@ -528,7 +591,7 @@ export function drawHomesteadModalHD(
   }
 
   if (modal === 'jukebox') {
-    drawPixelText(ctx, '📻 星 露 谷 音 乐 点 唱 机', mx + 28, my + 20, '#7a2f15', 26, 'left', '');
+    drawPixelText(ctx, '星露谷音乐点唱机', mx + 28, my + 20, '#7a2f15', 26, 'left', '');
     drawPixelText(ctx, '点击任意曲目立刻播放并锁定背景音乐（选「自动」恢复随关卡切换）', mx + 28, my + 54, UI_COLORS.inkWarm, 14, 'left', '');
 
     JUKEBOX_TRACKS.forEach((tr, idx) => {
@@ -556,7 +619,7 @@ export function drawHomesteadModalHD(
 
   if (modal === 'achievements') {
     const count = save.unlockedAchievements.length;
-    drawPixelText(ctx, `🏆 冒 险 成 就 奖 杯 墙 (${count}/${ACHIEVEMENTS.length})`, mx + 28, my + 20, '#7a2f15', 26, 'left', '');
+    drawPixelText(ctx, `冒险成就奖杯墙 (${count}/${ACHIEVEMENTS.length})`, mx + 28, my + 20, '#7a2f15', 26, 'left', '');
     drawPixelText(ctx, '解锁每项成就都会自动发放星露金币奖励并永久本地存档！', mx + 28, my + 54, UI_COLORS.inkWarm, 14, 'left', '');
 
     ACHIEVEMENTS.forEach((ach, idx) => {
@@ -582,7 +645,7 @@ export function drawHomesteadModalHD(
   }
 
   if (modal === 'boss_rush') {
-    drawPixelText(ctx, '⚔ 王 者 连 战 擂 台 · BOSS RUSH', mx + 28, my + 20, '#8a202e', 28, 'left', '');
+    drawPixelText(ctx, '王者连战擂台 · BOSS RUSH', mx + 28, my + 20, '#8a202e', 28, 'left', '');
     drawPixelText(
       ctx,
       '一口气连续挑战全部 6 大风貌守护王者，每战之间可抽取祝尼魔三选一祝福卡！',
@@ -627,10 +690,10 @@ export function drawHomesteadModalHD(
   }
 
   if (modal === 'departure') {
-    drawPixelText(ctx, '🚪 冒 险 出 发 路 牌', mx + 28, my + 20, '#7a2f15', 26, 'left', '');
+    drawPixelText(ctx, '冒险出发路牌', mx + 28, my + 20, '#7a2f15', 26, 'left', '');
     drawPixelText(
       ctx,
-      '选择任意风貌关卡出发（携带强化武器、Jett 换装与小井补给），或前往创意工坊自造关卡！',
+      '选择任意风貌关卡出发（携带强化武器、Jett 换装与小井补给）！',
       mx + 28,
       my + 54,
       UI_COLORS.inkWarm,
@@ -663,19 +726,5 @@ export function drawHomesteadModalHD(
         14
       );
     });
-
-    drawBtn(
-      ctx,
-      buttons,
-      'open_editor',
-      mx + 260,
-      my + 432,
-      540,
-      58,
-      '🎨 进入星露像素创意工坊（自制关卡 & 分享码）',
-      '#b8f2ff',
-      '#174a66',
-      18
-    );
   }
 }

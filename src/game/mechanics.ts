@@ -15,7 +15,7 @@ import {
 
 export function isStageClueLocked(state: GameState): boolean {
   const { level } = state;
-  return !state.isCustomLevelTest && !level.hasBoss && level.stageBossKind !== undefined &&
+  return !level.hasBoss && level.stageBossKind !== undefined &&
     state.enemies.some((enemy) => enemy.kind === level.stageBossKind && enemy.alive);
 }
 

@@ -58,8 +58,9 @@ export class InputManager {
     this.virtualJustPressed.add(action);
   }
 
-  public clearVirtualInputs(): void {
+  public clearVirtualInputs(includePending = false): void {
     this.virtualHeld.clear();
+    if (includePending) this.virtualJustPressed.clear();
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {

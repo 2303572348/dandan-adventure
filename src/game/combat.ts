@@ -1064,9 +1064,7 @@ export function damageEnemy(
         life: 1.6,
         maxLife: 1.6,
       });
-      if (!state.isCustomLevelTest) {
-        openBlessingDraft(state);
-      }
+      openBlessingDraft(state);
     }
 
     evaluateAchievements(state, audio);

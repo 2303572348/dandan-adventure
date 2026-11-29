@@ -20,7 +20,6 @@ import {
   updateHomesteadAmbient,
   XIAO_JING_CHATTER_LINES,
 } from './homestead';
-import { compileCustomLevel } from './levelEditor';
 import { ALL_LEVELS, getAdventureResumeIndex, getLevelDefinition } from './levels';
 import {
   canRescueXiaoJing,
@@ -61,7 +60,6 @@ import {
 } from './story';
 import {
   COYOTE_TIME,
-  CustomLevelData,
   DASH_COOLDOWN,
   DASH_DURATION,
   DASH_SPEED,
@@ -229,8 +227,6 @@ function buildStateFromLevel(
     playIntroDialogue?: boolean;
     isHomestead?: boolean;
     isBossRush?: boolean;
-    isCustomLevelTest?: boolean;
-    activeCustomLevel?: CustomLevelData | null;
     applyShopSupplies?: boolean;
   }
 ): GameState {
@@ -280,7 +276,7 @@ function buildStateFromLevel(
   }));
 
   const cluesOnMap = level.clues
-    .filter((c) => !level.hasBoss || opts?.isCustomLevelTest || !player.clues.includes(c.clueId))
+    .filter((c) => !level.hasBoss || !player.clues.includes(c.clueId))
     .map((c, idx) => ({
       id: nextEntityId++,
       clueId: c.clueId,
@@ -367,8 +363,7 @@ function buildStateFromLevel(
     mode === 'playing' &&
     opts?.playIntroDialogue &&
     !opts?.isHomestead &&
-    !opts?.isBossRush &&
-    !opts?.isCustomLevelTest
+    !opts?.isBossRush
       ? [...(LEVEL_INTRO_DIALOGUE[level.index] ?? [])]
       : [];
 
@@ -386,8 +381,6 @@ function buildStateFromLevel(
     bossRushWave: 0,
     bossRushTimer: 0,
     bossRushTookDamage: false,
-    isCustomLevelTest: Boolean(opts?.isCustomLevelTest),
-    activeCustomLevel: opts?.activeCustomLevel ?? null,
     homesteadModal: null,
     homesteadStations: isHomestead ? HOMESTEAD_STATIONS : [],
     blessingChoices: [],
@@ -434,7 +427,7 @@ function buildStateFromLevel(
     stageBannerTimer: mode === 'playing' && !opts?.isBossRush ? 2.2 : 0,
     stageClearTimer: 0,
     sealUnlocked: !level.hasBoss || Boolean(opts?.isBossRush),
-    bossTriggered: Boolean(opts?.isCustomLevelTest && level.bossArenaStartTileX),
+    bossTriggered: false,
     bossMushroomRespawnTimer: 11,
     xiaoJingRescueReady: false,
     xiaoJingPos: level.xiaoJingTile
@@ -488,9 +481,9 @@ export function enterHomestead(carry?: PersistentProgress): GameState {
   });
 }
 
-function returnFromVictory(state: GameState): GameState {
+export function returnToHomestead(state: GameState): GameState {
   const home = enterHomestead(extractProgress(state));
-  if (!state.isBossRush && state.xiaoJingFreed && home.xiaoJingPos) {
+  if (state.mode === 'victory' && !state.isBossRush && state.xiaoJingFreed && home.xiaoJingPos) {
     home.player.x = home.xiaoJingPos.x - 42;
     home.player.y = 16 * TILE_SIZE - home.player.h;
     home.cat.x = home.xiaoJingPos.x + 23;
@@ -517,19 +510,6 @@ export function startBossRush(
   });
   spawnBossRushWave(state, 0, audio);
   return state;
-}
-
-export function startCustomLevel(
-  custom: CustomLevelData,
-  carry?: PersistentProgress
-): GameState {
-  const save = carry?.saveData ?? loadSaveData();
-  const level = compileCustomLevel(custom);
-  return buildStateFromLevel(level, 'playing', save, carry, {
-    playIntroDialogue: false,
-    isCustomLevelTest: true,
-    activeCustomLevel: custom,
-  });
 }
 
 export function startNewGame(
@@ -697,13 +677,6 @@ function updateClues(state: GameState, dt: number, audio: GameAudioEvents): void
     if (!rectsOverlap(player, clue)) continue;
 
     clue.collected = true;
-    if (state.isCustomLevelTest) {
-      player.score += 300;
-      audio.stageClear = true;
-      state.mode = 'stage_clear';
-      state.stageClearTimer = 0;
-      return;
-    }
 
     if (!player.clues.includes(clue.clueId)) {
       player.clues.push(clue.clueId);
@@ -1370,10 +1343,6 @@ export function stepGame(
     state.bossIntroTimer = Math.max(0, state.bossIntroTimer - dt);
   }
 
-  if (state.mode === 'editor') {
-    return audio;
-  }
-
   // Title Screen
   if (state.mode === 'title') {
     if (input.homesteadPressed) {
@@ -1449,8 +1418,7 @@ export function stepGame(
     state.cat.mood = 'love';
     updateEffects(state, dt);
     if (input.homesteadPressed) {
-      const fresh = enterHomestead(extractProgress(state));
-      Object.assign(state, fresh);
+      Object.assign(state, returnToHomestead(state));
       audio.jump = true;
       return audio;
     }
@@ -1458,12 +1426,8 @@ export function stepGame(
       state.stageClearTimer > 0.7 &&
       (input.confirmPressed || input.jumpPressed)
     ) {
-      if (state.isCustomLevelTest) {
-        state.mode = 'editor';
-      } else {
-        const next = advanceToNextLevel(state);
-        Object.assign(state, next);
-      }
+      const next = advanceToNextLevel(state);
+      Object.assign(state, next);
     }
     return audio;
   }
@@ -1473,7 +1437,7 @@ export function stepGame(
     state.cat.animTime += dt;
     updateEffects(state, dt);
     if (input.homesteadPressed || input.confirmPressed || input.jumpPressed) {
-      Object.assign(state, returnFromVictory(state));
+      Object.assign(state, returnToHomestead(state));
       audio.jump = true;
     }
     return audio;
@@ -1484,8 +1448,7 @@ export function stepGame(
     state.cat.animTime += dt;
     updateEffects(state, dt);
     if (input.homesteadPressed) {
-      const fresh = enterHomestead(extractProgress(state));
-      Object.assign(state, fresh);
+      Object.assign(state, returnToHomestead(state));
       audio.jump = true;
       return audio;
     }
@@ -1497,9 +1460,7 @@ export function stepGame(
       const carry = extractProgress(state);
       const fresh = state.isBossRush
         ? startBossRush(carry, audio)
-        : state.isCustomLevelTest && state.activeCustomLevel
-          ? startCustomLevel(state.activeCustomLevel, carry)
-          : startNewGame(state.levelIndex, false, carry);
+        : startNewGame(state.levelIndex, false, carry);
       Object.assign(state, fresh);
       audio.jump = true;
     }
@@ -1631,6 +1592,12 @@ export function stepGame(
   updateProjectiles(state, dt, audio);
   resolveCombat(state, audio);
   updateMushrooms(state, dt, audio);
+  if (state.enemies.some((enemy) => !enemy.alive && enemy.encounterBossId !== undefined)) {
+    state.enemies = state.enemies.filter((enemy) => enemy.alive || enemy.encounterBossId === undefined);
+  }
+  if (state.mushrooms.some((item) => item.collected && item.encounterBossId !== undefined)) {
+    state.mushrooms = state.mushrooms.filter((item) => !item.collected || item.encounterBossId === undefined);
+  }
   updateChestsAndTotems(state, dt, audio);
   updateWeaponPedestals(state, dt, audio);
   updateClues(state, dt, audio);

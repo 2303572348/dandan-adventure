@@ -13,11 +13,16 @@
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="apple-touch-icon" href="./icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=VT323&amp;display=swap"
+      media="print" onload="this.media='all'" />
     <title>蛋蛋闯关记</title>
     <style>
       :root {
         --parchment: #f6e4bc;
         --ink: #472818;
+        --pixel-font: "VT323", "Fusion Pixel 12px Monospaced zh_hans", "Microsoft YaHei", "PingFang SC", monospace;
         --safe-left: env(safe-area-inset-left, 0px);
         --safe-right: env(safe-area-inset-right, 0px);
         --safe-top: env(safe-area-inset-top, 0px);
@@ -45,7 +50,7 @@
         background:
           radial-gradient(circle at 50% 35%, #3c2618 0%, #21140d 65%, #140a06 100%);
         color: var(--parchment);
-        font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", monospace;
+        font-family: var(--pixel-font);
         display: flex;
         flex-direction: column;
         align-items: center;
@@ -77,7 +82,9 @@
       .canvas-frame {
         position: relative;
         padding: 6px;
-        background: linear-gradient(180deg, #b87435 0%, #8f5021 52%, #6c3816 100%);
+        background:
+          repeating-linear-gradient(90deg, #481e141a 0 1px, transparent 1px 19px, #ffd68a26 19px 24px, transparent 24px 41px),
+          linear-gradient(180deg, #bf7f42 0%, #945521 52%, #643415 100%);
         border: 3px solid #3f1f0e;
         box-shadow:
           inset 0 2px 0 #efc77e,
@@ -87,10 +94,23 @@
         border-radius: 4px;
       }
 
+      .canvas-frame::before {
+        content: "";
+        position: absolute;
+        pointer-events: none;
+        inset: 0;
+        background:
+          linear-gradient(135deg, #fff1bc 0 2px, #8a4a20 2px 4px, #47200f 4px) top left / 5px 5px,
+          linear-gradient(135deg, #fff1bc 0 2px, #8a4a20 2px 4px, #47200f 4px) top right / 5px 5px,
+          linear-gradient(135deg, #fff1bc 0 2px, #8a4a20 2px 4px, #47200f 4px) bottom left / 5px 5px,
+          linear-gradient(135deg, #fff1bc 0 2px, #8a4a20 2px 4px, #47200f 4px) bottom right / 5px 5px;
+        background-repeat: no-repeat;
+      }
+
       body.mobile-mode .canvas-frame {
         padding: 3px;
         border-width: 2px;
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+        box-shadow: inset 0 1px 0 #efc77e, 0 8px 24px rgba(0, 0, 0, 0.65);
       }
 
       .canvas-inner {
@@ -108,13 +128,17 @@
 
       /* Desktop keyboard legend bar (auto-hidden on narrow/mobile touchscreens!) */
       .controls-bar {
+        position: relative;
         display: flex;
         flex-wrap: wrap;
         align-items: center;
         justify-content: center;
         gap: 8px;
         padding: 5px 12px;
-        background: linear-gradient(180deg, #f6e4bc 0%, #e5c88c 100%);
+        background:
+          repeating-linear-gradient(0deg, #98622c10 0 1px, transparent 1px 5px),
+          linear-gradient(90deg, #ad713e40, transparent 12% 88%, #ad713e40),
+          linear-gradient(180deg, #f6e4bc 0%, #e5c88c 100%);
         color: var(--ink);
         border: 2px solid #572d18;
         box-shadow:
@@ -125,6 +149,21 @@
         font-size: 12px;
         font-weight: 700;
       }
+
+      .controls-bar::before,
+      .controls-bar::after {
+        content: "";
+        position: absolute;
+        width: 3px;
+        height: 3px;
+        top: 5px;
+        background: #fff0b4;
+        box-shadow: 1px 1px #935121, 0 2px #bd8347;
+        pointer-events: none;
+      }
+
+      .controls-bar::before { left: 4px; }
+      .controls-bar::after { right: 5px; }
 
       body.mobile-mode .controls-bar {
         display: none;
@@ -139,7 +178,7 @@
       kbd {
         display: inline-block;
         padding: 1px 5px;
-        font-family: Consolas, monospace;
+        font-family: var(--pixel-font);
         font-size: 11px;
         font-weight: 700;
         color: #fff6dc;

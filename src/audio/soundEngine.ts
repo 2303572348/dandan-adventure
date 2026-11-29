@@ -346,7 +346,7 @@ export class SoundEngine {
     jukeboxTrack: BgmTrackId = 'auto'
   ): void {
     if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
-    if (mode !== 'playing' && mode !== 'title' && mode !== 'editor') return;
+    if (mode !== 'playing' && mode !== 'title') return;
 
     let song: SongScore;
     if (jukeboxTrack !== 'auto') {
@@ -372,7 +372,7 @@ export class SoundEngine {
     this.bgmStep += 1;
 
     const pitchShift = bossPhase === 3 ? 2 : bossPhase === 2 ? 1 : 0;
-    const volScale = mode === 'title' || mode === 'editor' ? 0.55 : 1.0;
+    const volScale = mode === 'title' ? 0.55 : 1.0;
 
     // 1. Warm Lead Voice (with subtle detuned richness!)
     const leadNote = song.lead[idx];

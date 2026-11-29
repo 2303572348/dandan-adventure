@@ -274,7 +274,6 @@ export function createDefaultSaveData(): SaveData {
       bossRushBestTime: null,
       bossRushNoHit: false,
     },
-    customLevels: [null, null, null],
   };
 }
 
@@ -303,10 +302,6 @@ export function loadSaveData(): SaveData {
       clues: Array.isArray(parsed.clues) ? parsed.clues : def.clues,
       weaponLevels: { ...def.weaponLevels, ...(parsed.weaponLevels ?? {}) },
       stats: { ...def.stats, ...(parsed.stats ?? {}) },
-      customLevels:
-        Array.isArray(parsed.customLevels) && parsed.customLevels.length === 3
-          ? parsed.customLevels
-          : def.customLevels,
     };
   } catch {
     return def;

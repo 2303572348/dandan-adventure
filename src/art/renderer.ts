@@ -9,7 +9,6 @@ import {
   drawGolemCore,
   drawJettCostumeOverlay,
 } from './bossAndCostumeArt';
-import { renderLevelEditorHD } from './editorRenderer';
 import {
   drawAchievementToastsHD,
   drawBlessingDraftModalHD,
@@ -18,6 +17,11 @@ import {
   drawUltimateCutinHD,
   UIButton,
 } from './homesteadOverlays';
+import {
+  applyDynamicLightingAndBloom,
+  drawForegroundParallaxSilhouettes,
+  drawWaterAndLavaReflections,
+} from './lightingPostFx';
 import { BIOME_ATMOSPHERE, BIOME_PALETTES, BiomePalette, UI_COLORS } from './palette';
 import {
   drawBakedSprite,
@@ -26,6 +30,8 @@ import {
   drawPixelGlow,
   drawPixelLine,
   drawPixelMeter,
+  drawPixelRibbonTrail,
+  drawPixelSlashArc,
   drawPixelText,
   drawStardewPanel,
 } from './pixelRenderer';
@@ -33,7 +39,6 @@ import { getSpriteAtlas, SpriteAtlas } from './sprites';
 import { BLESSING_MAP, hasBlessing } from '../game/blessings';
 import { getActiveWeapon, isBossKind } from '../game/combat';
 import { findNearbyHomesteadStation } from '../game/homestead';
-import { EditorState } from '../game/levelEditor';
 import { ALL_LEVELS, getAdventureResumeIndex } from '../game/levels';
 import { canRescueXiaoJing, findNearbyMailbox, isStageClueLocked } from '../game/mechanics';
 import { MUSHROOM_INFO } from '../game/mushroomSystem';
@@ -43,6 +48,7 @@ import { ALL_CLUE_IDS, CLUE_META, WEAPON_CATALOG } from '../game/story';
 import {
   ATTACK_DURATION,
   BUFF_DURATION,
+  COMBO_COUNTER_DECAY,
   DASH_COOLDOWN,
   DialogueLine,
   DialogueSpeaker,
@@ -70,10 +76,9 @@ export const TITLE_LEVEL_CARDS: Rect[] = [
   { x: 782, y: 196, w: 244, h: 56 },
 ];
 
-export const TITLE_START_BTN: Rect = { x: 254, y: 266, w: 300, h: 48 };
-export const TITLE_HOMESTEAD_BTN: Rect = { x: 568, y: 266, w: 224, h: 48 };
-export const TITLE_BOSSRUSH_BTN: Rect = { x: 806, y: 266, w: 112, h: 48 };
-export const TITLE_EDITOR_BTN: Rect = { x: 932, y: 266, w: 120, h: 48 };
+export const TITLE_START_BTN: Rect = { x: 254, y: 266, w: 332, h: 48 };
+export const TITLE_HOMESTEAD_BTN: Rect = { x: 602, y: 266, w: 252, h: 48 };
+export const TITLE_BOSSRUSH_BTN: Rect = { x: 870, y: 266, w: 156, h: 48 };
 
 function drawEnvelope(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number): void {
   ctx.save();
@@ -94,6 +99,39 @@ function drawEnvelope(ctx: CanvasRenderingContext2D, x: number, y: number, scale
 
 function tileHash(x: number, y: number): number {
   return Math.abs(((x * 73856093) ^ (y * 19349663)) % 97);
+}
+
+function drawGlint(ctx: CanvasRenderingContext2D, x: number, y: number, arm: number, color: string): void {
+  ctx.fillStyle = color;
+  ctx.fillRect(x - arm, y, arm * 2 + 1, 1);
+  ctx.fillRect(x, y - arm, 1, arm * 2 + 1);
+  ctx.fillStyle = '#fff8df';
+  ctx.fillRect(x, y, 1, 1);
+}
+
+function drawRivet(ctx: CanvasRenderingContext2D, x: number, y: number, light: string): void {
+  ctx.fillStyle = '#322532';
+  ctx.fillRect(x, y, 2, 2);
+  ctx.fillStyle = light;
+  ctx.fillRect(x, y, 1, 1);
+}
+
+function drawMotionStreak(
+  ctx: CanvasRenderingContext2D, x: number, y: number, dx: number, dy: number,
+  width: number, color: string, opacity: number
+): void {
+  const length = Math.hypot(dx, dy);
+  if (length < 1) return;
+  const steps = Math.ceil(length);
+  const alpha = ctx.globalAlpha;
+  ctx.fillStyle = color;
+  for (let i = steps; i > 0; i--) {
+    const u = i / steps;
+    const size = Math.max(1, Math.round(width * (1 - u)));
+    ctx.globalAlpha = alpha * opacity * (1 - u * 0.9);
+    ctx.fillRect(Math.round(x - dx * u - (size - 1) / 2), Math.round(y - dy * u - (size - 1) / 2), size, size);
+  }
+  ctx.globalAlpha = alpha;
 }
 
 function wrapChineseText(text: string, maxCharsPerLine: number): string[] {
@@ -129,14 +167,8 @@ export class GameRenderer {
     this.atlas = getSpriteAtlas();
   }
 
-  public render(ctx: CanvasRenderingContext2D, state: GameState, editor?: EditorState, touchMode = false): void {
+  public render(ctx: CanvasRenderingContext2D, state: GameState, touchMode = false): void {
     this.interactiveButtons = [];
-
-    if (state.mode === 'editor' && editor) {
-      renderLevelEditorHD(ctx, editor, state.saveData, state.elapsedTime, this.interactiveButtons);
-      drawAchievementToastsHD(ctx, state);
-      return;
-    }
 
     this.trackPlayerFootfall(state);
     const palette = BIOME_PALETTES[state.level.biome];
@@ -170,16 +202,16 @@ export class GameRenderer {
 
     this.drawUpdrafts(ctx, state, camX, camY, t);
     this.drawTilemap(ctx, state, palette, camX, camY, t);
+    drawWaterAndLavaReflections(ctx, state, palette, camX, camY, t);
     this.drawMovingPlatforms(ctx, state, camX, camY);
     for (const prop of state.level.props) {
       if (prop.layer === 'back') drawBiomePropShadow(ctx, prop, camX, camY);
     }
-    this.drawAtmosphereAndLights(ctx, state, palette, camX, camY, t);
     this.drawEntityShadows(ctx, state, camX, camY);
     drawBossAttackMarkers(ctx, state, camX, camY);
-    this.drawSwitches(ctx, state, camX, camY);
+    this.drawSwitches(ctx, state, camX, camY, t);
     this.drawPipesAndSpikes(ctx, state, camX, camY, t);
-    this.drawBreakables(ctx, state, camX, camY);
+    this.drawBreakables(ctx, state, camX, camY, t);
     this.drawCheckpoints(ctx, state, camX, camY, t);
     this.drawSealPedestal(ctx, state, camX, camY, t);
     this.drawWeaponPedestals(ctx, state, camX, camY, t);
@@ -204,6 +236,8 @@ export class GameRenderer {
 
     this.drawParticles(ctx, state, camX, camY);
     drawBiomeWeather(ctx, state.level.biome, camX, t, camY);
+    applyDynamicLightingAndBloom(ctx, state, palette, camX, camY, t);
+    drawForegroundParallaxSilhouettes(ctx, state.level.biome, palette, camX, camY, t);
     drawBiomeVignette(ctx, state.level.biome);
 
     ctx.restore();
@@ -282,9 +316,15 @@ export class GameRenderer {
         const h = tileHash(tx, ty);
 
         if (tile === TileType.Ground || tile === TileType.Brick) {
+          const below = getTileAt(tiles, tx, ty + 1);
           drawTerrainTile(ctx, state.level.biome, p, tile, sx, sy, ty, h,
-            above === TileType.Air || above === TileType.OneWayWood || above === TileType.OneWayMushroom,
-            !isSolidTile(left), !isSolidTile(right), tiles[ty + 1]?.[tx] === TileType.Air);
+            !isSolidTile(above), !isSolidTile(left), !isSolidTile(right), !isSolidTile(below), {
+              tl: isSolidTile(getTileAt(tiles, tx - 1, ty - 1)),
+              tr: isSolidTile(getTileAt(tiles, tx + 1, ty - 1)),
+              bl: isSolidTile(getTileAt(tiles, tx - 1, ty + 1)),
+              br: isSolidTile(getTileAt(tiles, tx + 1, ty + 1)),
+              topIsBrick: isSolidTile(above) ? above === TileType.Brick : undefined,
+            });
         } else if (tile === TileType.OneWayWood) {
           ctx.fillStyle = '#3f2010';
           ctx.fillRect(sx, sy, TILE_SIZE, 7);
@@ -300,6 +340,10 @@ export class GameRenderer {
           ctx.fillStyle = '#f2cc85';
           ctx.fillRect(sx + 2, sy + 2, 1, 1);
           ctx.fillRect(sx + 10, sy + 2, 1, 1);
+          ctx.fillRect(sx + 1, sy + 1, 5, 1);
+          ctx.fillRect(sx + 9, sy + 1, 5, 1);
+          drawRivet(ctx, sx + 4, sy + 4, '#d59a5d');
+          drawRivet(ctx, sx + 12, sy + 4, '#d59a5d');
           if (left !== TileType.OneWayWood) {
             ctx.fillStyle = '#693919';
             ctx.fillRect(sx + 2, sy + 7, 3, 7);
@@ -322,6 +366,14 @@ export class GameRenderer {
           ctx.fillRect(sx + 11, sy + 3, 2, 2);
           ctx.fillStyle = '#dfd0f0';
           ctx.fillRect(sx + (isLeftEnd ? 3 : 0), sy + 7, TILE_SIZE - (isLeftEnd ? 3 : 0) - (isRightEnd ? 3 : 0), 2);
+          ctx.fillStyle = '#b394e8';
+          ctx.fillRect(sx + (isLeftEnd ? 3 : 0), sy + 1, TILE_SIZE - (isLeftEnd ? 3 : 0) - (isRightEnd ? 3 : 0), 1);
+          ctx.fillStyle = '#876bab';
+          ctx.fillRect(sx + 5, sy + 7, 1, 2);
+          ctx.fillRect(sx + 10, sy + 7, 1, 2);
+          if (h % 4 === 0 && Math.sin(t * 3 + h) > 0.45) {
+            drawGlint(ctx, sx + 6, sy + 2, 1, '#9bf7ff');
+          }
         } else if (tile === TileType.Water) {
           drawWaterTile(ctx, p, sx, sy, tx, h, t, above !== TileType.Water, isSolidTile(left), isSolidTile(right));
         } else if (tile === TileType.Lava) {
@@ -464,20 +516,27 @@ export class GameRenderer {
     ctx.fillRect(x + 3, y + 4, w - 6, cart.h - 1);
     ctx.fillStyle = '#aa9bb8';
     ctx.fillRect(x + 1, y + 1, w - 2, 2);
+    ctx.fillStyle = '#dfc7c9';
+    ctx.fillRect(x + 3, y + 1, w - 10, 1);
     ctx.fillStyle = '#645d83';
     ctx.fillRect(x + 5, y + 5, w - 10, cart.h - 4);
-    ctx.fillStyle = '#9181a5';
-    ctx.fillRect(x + 5, y + cart.h + 1, w - 10, 2);
-    ctx.fillStyle = '#eebf82';
-    ctx.fillRect(x + 7, y + 6, 2, 2);
-    ctx.fillRect(x + w - 9, y + 6, 2, 2);
+    ctx.fillStyle = '#423951';
+    ctx.fillRect(x + 5, y + cart.h - 1, w - 10, 2);
+    ctx.fillRect(x + w - 8, y + 5, 3, cart.h - 5);
+    drawPixelLine(ctx, x + 5, y + 4, x + 8, y + cart.h, '#ad8dac');
+    drawPixelLine(ctx, x + w - 6, y + 4, x + w - 9, y + cart.h, '#40354b');
+    for (let i = 10; i < w - 7; i += 8) drawRivet(ctx, x + i, y + 6, '#eebf82');
+    drawPixelGlow(ctx, x + w / 2, y + 6, 9, 'honey', 0.26);
+    ctx.fillStyle = '#fbc787';
+    ctx.fillRect(Math.round(x + w / 2) - 2, y + 4, 4, 3);
   }
 
   private drawSwitches(
     ctx: CanvasRenderingContext2D,
     state: GameState,
     camX: number,
-    camY: number
+    camY: number,
+    t: number
   ): void {
     for (const sw of state.switches) {
       const sx = Math.round(sw.x - camX);
@@ -485,12 +544,20 @@ export class GameRenderer {
       if (sx < -30 || sx > WORLD_VIEW_W + 30) continue;
 
       drawContactShadow(ctx, sx + sw.w / 2, sy + sw.h, sw.w + 3);
+      const capY = sy + (sw.pressed ? 2 : 0);
+      const light = sw.pressed ? '#b8ffa6' : '#ffb8a6';
+      drawPixelGlow(ctx, sx + sw.w / 2, capY + 1, 10, sw.pressed ? 'mint' : 'ember',
+        0.17 + Math.sin(t * 6 + sw.x) * 0.05);
       ctx.fillStyle = '#3b241c';
       ctx.fillRect(sx, sy + 2, sw.w, 4);
+      ctx.fillStyle = '#966845';
+      ctx.fillRect(sx + 1, sy + 4, sw.w - 2, 1);
       ctx.fillStyle = sw.pressed ? '#57c94f' : '#e84848';
-      ctx.fillRect(sx + 2, sy + (sw.pressed ? 2 : 0), sw.w - 4, sw.pressed ? 2 : 4);
-      ctx.fillStyle = sw.pressed ? '#b8ffa6' : '#ffb8a6';
-      ctx.fillRect(sx + 3, sy + (sw.pressed ? 2 : 0), sw.w - 6, 1);
+      ctx.fillRect(sx + 2, capY, sw.w - 4, sw.pressed ? 2 : 4);
+      ctx.fillStyle = light;
+      ctx.fillRect(sx + 3, capY, sw.w - 6, 1);
+      drawRivet(ctx, sx + 1, sy + 4, '#e3b47e');
+      drawRivet(ctx, sx + sw.w - 3, sy + 4, '#e3b47e');
     }
   }
 
@@ -535,9 +602,19 @@ export class GameRenderer {
       ctx.fillRect(sx + 3, sy + 1, 4, 6);
       ctx.fillStyle = colors.dark;
       ctx.fillRect(sx + pipe.w - 5, sy + 1, 4, 6);
+      ctx.fillRect(sx + 4, sy + 8, pipe.w - 8, 2);
+      ctx.fillRect(sx + 3, sy + pipe.h - 3, pipe.w - 6, 2);
+      ctx.fillStyle = colors.out;
+      ctx.fillRect(sx + 8, sy + 2, pipe.w - 16, 3);
+      ctx.fillStyle = colors.light;
+      ctx.fillRect(sx + 8, sy + 1, pipe.w - 16, 1);
+      ctx.fillRect(sx + 8, sy + 5, pipe.w - 16, 1);
+      drawRivet(ctx, sx + 3, sy + 4, colors.light);
+      drawRivet(ctx, sx + pipe.w - 5, sy + 4, colors.light);
 
       // Subtle bobbing golden down arrow over pipe rim!
       const bob = Math.round(Math.sin(t * 5) * 2);
+      drawPixelGlow(ctx, sx + pipe.w / 2, sy - 3 + bob, 11, 'honey', 0.19 + bob * 0.035);
       ctx.fillStyle = '#ffe56b';
       ctx.fillRect(sx + pipe.w / 2 - 1, sy - 9 + bob, 2, 4);
       ctx.fillRect(sx + pipe.w / 2 - 3, sy - 6 + bob, 6, 1);
@@ -581,6 +658,12 @@ export class GameRenderer {
       ctx.fillRect(sx + 1 + shake, sy + 1, sp.w - 2, 6);
       ctx.fillStyle = '#ff9c8a';
       ctx.fillRect(sx + 3 + shake, sy + 1, 4, 6);
+      ctx.fillRect(sx + 7 + shake, sy + 1, sp.w - 12, 1);
+      ctx.fillStyle = '#652936';
+      ctx.fillRect(sx + sp.w - 7 + shake, sy + 8, 3, sp.h - 9);
+      drawRivet(ctx, sx + 3 + shake, sy + 4, '#ffb185');
+      drawRivet(ctx, sx + sp.w - 5 + shake, sy + 4, '#ffb185');
+      if (sp.warning) drawPixelGlow(ctx, sx + sp.w / 2, sy - 1, 12, 'ember', 0.3);
     }
   }
 
@@ -588,7 +671,8 @@ export class GameRenderer {
     ctx: CanvasRenderingContext2D,
     state: GameState,
     camX: number,
-    camY: number
+    camY: number,
+    t: number
   ): void {
     for (const b of state.breakables) {
       if (b.broken) continue;
@@ -598,12 +682,19 @@ export class GameRenderer {
 
       drawContactShadow(ctx, sx + b.w / 2, sy + b.h, b.w + 2);
       if (b.kind === 'crystal') {
+        const shimmer = Math.sin(t * 4 + b.x);
+        drawPixelGlow(ctx, sx + 8, sy + 7, 12, 'aqua', 0.21 + shimmer * 0.07);
         ctx.fillStyle = '#233659';
-        ctx.fillRect(sx + 2, sy, 11, 15);
+        ctx.fillRect(sx + 5, sy, 5, 15);
+        ctx.fillRect(sx + 3, sy + 2, 9, 12);
+        ctx.fillRect(sx + 2, sy + 5, 11, 7);
         ctx.fillStyle = '#73ecff';
-        ctx.fillRect(sx + 4, sy + 1, 7, 13);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(sx + 5, sy + 2, 2, 5);
+        ctx.fillRect(sx + 6, sy + 1, 3, 12);
+        ctx.fillRect(sx + 4, sy + 4, 7, 8);
+        drawPixelLine(ctx, sx + 9, sy + 2, sx + 11, sy + 10, '#5495cf');
+        drawPixelLine(ctx, sx + 6, sy + 2, sx + 4, sy + 8, '#dbfffa');
+        drawPixelLine(ctx, sx + 4, sy + 10, sx + 8, sy + 13, '#489dca');
+        if (shimmer > 0.5) drawGlint(ctx, sx + 6, sy + 4, 2, '#baf8ff');
       } else if (b.kind === 'pumpkin_box') {
         ctx.fillStyle = '#471e0d';
         ctx.fillRect(sx + 1, sy + 2, 13, 13);
@@ -613,6 +704,9 @@ export class GameRenderer {
         ctx.fillRect(sx + 4, sy + 3, 4, 10);
         ctx.fillStyle = '#4e9c35';
         ctx.fillRect(sx + 6, sy, 3, 3);
+        drawPixelLine(ctx, sx + 9, sy + 4, sx + 10, sy + 12, '#b64c21');
+        ctx.fillStyle = '#ffcd72';
+        ctx.fillRect(sx + 4, sy + 4, 3, 1);
       } else {
         // Wooden Stardew barrel / crate
         ctx.fillStyle = '#3d1e0f';
@@ -624,6 +718,10 @@ export class GameRenderer {
         ctx.fillRect(sx + 1, sy + 10, 13, 2);
         ctx.fillStyle = '#e8b96d';
         ctx.fillRect(sx + 3, sy + 2, 3, 2);
+        drawPixelLine(ctx, sx + 3, sy + 12, sx + 11, sy + 3, '#da9852', 2);
+        drawPixelLine(ctx, sx + 4, sy + 12, sx + 12, sy + 3, '#8d5229');
+        drawRivet(ctx, sx + 2, sy + 4, '#f0ba74');
+        drawRivet(ctx, sx + 11, sy + 10, '#f0ba74');
       }
     }
   }
@@ -651,6 +749,20 @@ export class GameRenderer {
       ctx.fillRect(x + 2, y - 8, 16, 5);
       ctx.fillStyle = '#8f522a';
       ctx.fillRect(x + 4, y - 7, 12, 3);
+      drawRivet(ctx, x + 2, y - 6, '#b8a096');
+      drawRivet(ctx, x + 16, y - 6, '#b8a096');
+
+      ctx.fillStyle = '#483234';
+      ctx.fillRect(x + 19, y - 26, 2, 22);
+      ctx.fillStyle = '#d39e62';
+      ctx.fillRect(x + 19, y - 25, 1, 20);
+      const flutter = Math.round(Math.sin(t * 6 + cp.tileX) * 2);
+      ctx.fillStyle = cp.lit ? '#804139' : '#4d4657';
+      ctx.fillRect(x + 21, y - 25, 8, 9);
+      ctx.fillRect(x + 29, y - 24 + flutter, 4, 6);
+      ctx.fillStyle = cp.lit ? '#eb8262' : '#918699';
+      ctx.fillRect(x + 21, y - 24, 8, 4);
+      drawPixelLine(ctx, x + 27, y - 23, x + 32, y - 23 + flutter, cp.lit ? '#ffd083' : '#bfa9b5');
 
       if (cp.lit) {
         const f = Math.round(Math.sin(t * 14) * 2);
@@ -692,16 +804,29 @@ export class GameRenderer {
     ctx.fillRect(x - 1, y - 43, 4, 42);
     ctx.fillStyle = '#6c5c55';
     ctx.fillRect(x - 6, y - 48, 30, 6);
+    ctx.fillStyle = '#d0b69e';
+    ctx.fillRect(x - 4, y - 48, 26, 1);
+    ctx.fillRect(x - 2, y - 5, 21, 1);
+    ctx.fillStyle = '#6a5560';
+    ctx.fillRect(x + 17, y - 42, 3, 37);
+    ctx.fillRect(x - 2, y - 3, 22, 3);
+    drawRivet(ctx, x - 4, y - 46, '#f1c681');
+    drawRivet(ctx, x + 20, y - 46, '#f1c681');
 
     // 6 engraved clue sockets (2 rows x 3 cols)
     ALL_CLUE_IDS.forEach((cid, idx) => {
       const lit = state.player.clues.includes(cid) || state.sealUnlocked;
       const sx = x + 1 + (idx % 3) * 6;
       const sy = y - 37 + Math.floor(idx / 3) * 9;
+      if (lit) drawPixelGlow(ctx, sx + 2, sy + 3, 6, 'honey', 0.23 + Math.sin(t * 4 + idx) * 0.08);
       ctx.fillStyle = '#2d1e29';
       ctx.fillRect(sx, sy, 4, 6);
       ctx.fillStyle = lit ? '#ffe46b' : '#594854';
       ctx.fillRect(sx + 1, sy + 1, 2, 4);
+      if (lit) {
+        ctx.fillStyle = '#fff3bc';
+        ctx.fillRect(sx + 1, sy + 1, 1, 2);
+      }
     });
 
     if (!state.sealUnlocked) {
@@ -710,6 +835,11 @@ export class GameRenderer {
       ctx.fillRect(x + 22, y - 165, 8, 165);
       ctx.fillStyle = `rgba(255, 230, 130, ${pulse + 0.15})`;
       ctx.fillRect(x + 25, y - 165, 2, 165);
+      for (let i = 0; i < 10; i++) {
+        const by = y - ((i * 17 + Math.floor(t * 24)) % 165);
+        const bx = x + 23 + i % 4;
+        ctx.fillRect(bx, by, 1, 2);
+      }
     }
   }
 
@@ -731,11 +861,16 @@ export class GameRenderer {
       ctx.fillRect(sx + 1, sy + 10, 14, 6);
       ctx.fillStyle = '#9e8c82';
       ctx.fillRect(sx + 2, sy + 11, 12, 4);
+      ctx.fillStyle = '#d2b79c';
+      ctx.fillRect(sx + 3, sy + 10, 10, 1);
+      drawRivet(ctx, sx + 3, sy + 13, '#ebc498');
+      drawRivet(ctx, sx + 11, sy + 13, '#ebc498');
       const pulse = 0.24 + Math.sin(t * 5 + ped.id) * 0.09;
       drawPixelGlow(ctx, sx + 8, sy + 4, 14, 'honey', pulse);
 
       const bob = Math.round(Math.sin(ped.bobPhase) * 2);
       drawBakedSprite(ctx, this.atlas.weapons[ped.weapon], sx + 2, sy - 3 + bob, 1, false);
+      if (pulse > 0.29) drawGlint(ctx, sx + 12, sy + bob, 2, '#ffe28d');
     }
   }
 
@@ -763,6 +898,9 @@ export class GameRenderer {
         1,
         false
       );
+      if (!chest.opened && Math.sin(t * 4.5 + chest.x) > 0.6) {
+        drawGlint(ctx, sx + 8, sy + 8, 2, '#ffd77f');
+      }
     }
 
     for (const totem of state.totems) {
@@ -770,8 +908,10 @@ export class GameRenderer {
       const sx = Math.round(totem.x - camX);
       const sy = Math.round(totem.y - camY + Math.sin(totem.bobPhase) * 2);
       if (sx < -24 || sx > WORLD_VIEW_W + 24) continue;
-      drawPixelGlow(ctx, sx + 8, sy + 8, 15, 'honey', 0.34);
+      const pulse = Math.sin(t * 5 + totem.x);
+      drawPixelGlow(ctx, sx + 8, sy + 8, 15, 'honey', 0.29 + pulse * 0.08);
       drawBakedSprite(ctx, this.atlas.totem, sx, sy, 1, false);
+      if (pulse > 0.25) drawGlint(ctx, sx + 12, sy + 3, pulse > 0.7 ? 2 : 1, '#f7c867');
     }
   }
 
@@ -1102,17 +1242,18 @@ export class GameRenderer {
     const p = state.player;
     const weapon = getActiveWeapon(p);
 
+    ctx.save();
     for (const img of p.dashAfterimages) {
       const life = img.life / img.maxLife;
       const x = Math.round(img.x - camX + (img.facing > 0 ? -4 : -6));
       const y = Math.round(img.y - camY - 1);
       ctx.globalAlpha = life * 0.33;
       drawBakedSprite(ctx, this.atlas.dandan.dash, x, y, img.facing);
-      ctx.fillStyle = '#9ef4ef';
       const tail = 5 + Math.round(life * 12);
-      ctx.fillRect(img.facing > 0 ? x - tail + 4 : x + 19, y + 12, tail, 1);
+      const back = x + (img.facing > 0 ? 4 : 19);
+      drawMotionStreak(ctx, back, y + 12, img.facing * tail, -2, 3, '#9ef4ef', 0.85);
     }
-    ctx.globalAlpha = 1;
+    ctx.restore();
 
     const isInvulnBlink = p.invulnTimer > 0 && Math.floor(p.invulnTimer * 18) % 2 === 0;
     let spr = this.atlas.dandan.idle[Math.floor(p.animTime * 2.2) % 2];
@@ -1164,6 +1305,37 @@ export class GameRenderer {
     // Mario Pipe Pop-Out emergence scale animation!
     const pipeScale =
       p.pipeWarpTimer > 0 ? 0.35 + (1 - p.pipeWarpTimer / 0.36) * 0.65 : 1;
+
+    const speed = Math.abs(p.vx);
+    if (pipeScale >= 0.99 && (speed > 25 || dash > 0)) {
+      const t = state.elapsedTime;
+      const scarfX = drawX + (p.facing > 0 ? 4 : 19) - dash * p.facing;
+      const scarfY = drawY + 11 + squash + dash - stretch;
+      const length = dash > 0 ? 24 : Math.min(15, 6 + speed / 17);
+      const wind = Math.sin(t * 18);
+      ctx.save();
+      ctx.globalAlpha *= isInvulnBlink ? 0.5 : 1;
+      drawPixelRibbonTrail(ctx, [
+        { x: scarfX - p.facing * length, y: scarfY - 1 + wind * 3 },
+        { x: scarfX - p.facing * length * 0.58, y: scarfY - 3 - wind * 2 },
+        { x: scarfX - p.facing * 3, y: scarfY + 1 },
+        { x: scarfX, y: scarfY },
+      ], '#b63446', '#ff8470', dash > 0 ? 5 : 3);
+      if (p.onGround || dash > 0) {
+        const leafy = state.level.biome === 'farm' || state.level.biome === 'forest';
+        for (let i = 0; i < 3; i++) {
+          const age = (t * 6 + i / 3) % 1;
+          const dx = Math.round(5 + age * (dash > 0 ? 20 : 13));
+          const px = scarfX - p.facing * dx;
+          const py = drawY + 18 - Math.round(age * (3 + i));
+          ctx.globalAlpha = (1 - age) * 0.6;
+          ctx.fillStyle = leafy ? '#96ad58' : '#c3a68b';
+          ctx.fillRect(px, py, 2, 1);
+          if (leafy) ctx.fillRect(px + p.facing, py - 1, 1, 1);
+        }
+      }
+      ctx.restore();
+    }
 
     if (isInvulnBlink) ctx.globalAlpha = 0.5;
     if (pipeScale < 0.99) {
@@ -1326,15 +1498,7 @@ export class GameRenderer {
       const speed = Math.hypot(proj.vx, proj.vy);
       if (speed > 32) {
         const length = Math.min(17, speed * 0.055, (proj.maxLife - proj.life) * speed);
-        const dx = proj.vx / speed * length;
-        const dy = proj.vy / speed * length;
-        ctx.fillStyle = proj.color;
-        for (let i = 3; i >= 1; i--) {
-          const size = i === 1 ? 2 : 1;
-          ctx.globalAlpha = 0.46 - i * 0.1;
-          ctx.fillRect(px - Math.round(dx * i / 3), py - Math.round(dy * i / 3), size + 1, size);
-        }
-        ctx.globalAlpha = 1;
+        drawMotionStreak(ctx, px, py, proj.vx / speed * length, proj.vy / speed * length, Math.min(4, r), proj.color, 0.7);
       }
       if (proj.kind === 'magma_ball' || proj.kind === 'star' || proj.kind === 'boss_star' ||
           proj.kind === 'cat_meteor' || proj.kind === 'spore_current' || proj.deflected) {
@@ -1423,12 +1587,10 @@ export class GameRenderer {
         ctx.fillStyle = '#d5fffc';
         ctx.fillRect(px - 1, py - r + 2, 2, r + 3);
       } else if (proj.kind === 'magma_ball') {
-        ctx.fillStyle = 'rgba(255, 107, 26, 0.4)';
-        ctx.fillRect(px - 7, py - 7, 14, 14);
-        ctx.fillStyle = '#ff591a';
-        ctx.fillRect(px - 4, py - 4, 8, 8);
-        ctx.fillStyle = '#fff599';
-        ctx.fillRect(px - 2, py - 2, 4, 4);
+        ctx.fillStyle = '#bd382d';
+        ctx.fillRect(px - 4, py - 3, 9, 7);
+        ctx.fillRect(px - 3, py - 4, 7, 9);
+        drawGlint(ctx, px, py, 4, '#ff9c43');
       } else if (proj.kind === 'pumpkin') {
         ctx.fillStyle = 'rgba(255, 130, 40, 0.35)';
         ctx.fillRect(px - 7, py - 7, 14, 14);
@@ -1441,13 +1603,12 @@ export class GameRenderer {
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(px - 1, py - 5, 2, 10);
       } else if (proj.kind === 'star' || proj.kind === 'boss_star') {
-        ctx.fillStyle = proj.kind === 'star' ? 'rgba(255, 232, 117, 0.35)' : 'rgba(224, 138, 255, 0.35)';
-        ctx.fillRect(px - r - 2, py - r - 2, (r + 2) * 2, (r + 2) * 2);
         ctx.fillStyle = proj.color;
-        ctx.fillRect(px - r, py - 1, r * 2, 3);
-        ctx.fillRect(px - 1, py - r, 3, r * 2);
-        ctx.fillStyle = '#ffffff';
         ctx.fillRect(px - 1, py - 1, 3, 3);
+        drawGlint(ctx, px, py, Math.round(r), proj.color);
+        const twinkle = (Math.floor(t * 16 + proj.id) % 4) + 1;
+        ctx.fillRect(px + r - 1, py - twinkle, 1, 1);
+        ctx.fillRect(px - r + 1, py + twinkle, 1, 1);
       } else if (proj.kind === 'acorn') {
         ctx.fillStyle = '#472515';
         ctx.fillRect(px - 3, py - 3, 6, 6);
@@ -1463,6 +1624,7 @@ export class GameRenderer {
         ctx.fillStyle = '#fff9e6';
         ctx.fillRect(px - 1, py - 1, 2, 2);
       }
+      if (proj.deflected) drawGlint(ctx, px, py, Math.min(4, Math.round(r)), '#ffdc88');
     }
   }
 
@@ -1472,87 +1634,71 @@ export class GameRenderer {
     camX: number,
     camY: number
   ): void {
+    ctx.save();
     for (const sl of state.slashes) {
-      const ratio = sl.life / sl.maxLife;
+      const ratio = Math.max(0, Math.min(1, sl.life / sl.maxLife));
+      const progress = 0.24 + (1 - ratio) * 0.7;
       const sx = Math.round(sl.x - camX);
       const sy = Math.round(sl.y - camY);
       const dir = sl.facing;
       ctx.globalAlpha = Math.min(1, ratio * 1.5);
 
       if (sl.isCatClaw) {
+        drawPixelSlashArc(ctx, sx - dir * 9, sy, dir, progress, 16, '#fff3d3', '#73dbef');
         for (let i = -1; i <= 1; i++) {
-          drawPixelLine(ctx, sx - dir * 7, sy - 7 + i * 4, sx + dir * 8, sy + 5 + i * 4, i === 0 ? '#b8f7ff' : '#ffe478', 2);
+          const y = sy + i * 4;
+          drawPixelLine(ctx, sx - dir * 7, y - 7, sx + dir * 8, y + 5, '#4faaca', 2);
+          drawPixelLine(ctx, sx - dir * 5, y - 6, sx + dir * 5, y + 2, i === 0 ? '#ebffff' : '#ffe478');
         }
+        if (ratio > 0.45) drawGlint(ctx, sx + dir * 9, sy + 3, 2, '#b8f7ff');
       } else if (sl.isDownSlash) {
-        // Horizontal downward pogo crescent!
-        drawPixelLine(ctx, sx - 12, sy - 2, sx - 4, sy + 6, '#7ef2ff', 3);
-        drawPixelLine(ctx, sx - 4, sy + 6, sx + 4, sy + 6, '#ffffff', 3);
-        drawPixelLine(ctx, sx + 4, sy + 6, sx + 12, sy - 2, '#7ef2ff', 3);
-      } else {
-        const spr = sl.isHammer ? this.atlas.slash.hammer
-          : sl.isFinisher ? this.atlas.slash.finisher : this.atlas.slash.sword;
-        const heavy = sl.isHammer || sl.isFinisher;
-        const width = heavy ? 31 : 24;
-        const height = heavy ? 29 : 22;
-        const x = dir > 0 ? sx - 6 : sx - width + 6;
-        drawBakedSprite(ctx, spr, x, sy - Math.round(height / 2), dir, false, width, height);
-        if (ratio > 0.5) {
-          const sparkX = sx + dir * (heavy ? 22 : 16);
-          const sparkY = sy - 5 + Math.round(8 * (1 - ratio));
-          ctx.fillStyle = '#fff0bc';
-          ctx.fillRect(sparkX - 2, sparkY, 5, 1);
-          ctx.fillRect(sparkX, sparkY - 2, 1, 5);
+        const reach = sl.isHammer ? 19 : 15;
+        ctx.save();
+        ctx.translate(sx, sy - 8);
+        ctx.rotate(Math.PI / 2);
+        drawPixelSlashArc(ctx, 0, 0, 1, progress, reach, '#f3ffff', '#61d9ee', !!sl.isHammer);
+        ctx.restore();
+        for (const side of [-1, 1]) {
+          drawPixelLine(ctx, sx + side * 12, sy - 2, sx + side * 4, sy + 6, '#68d5ed', 2);
         }
+        drawPixelLine(ctx, sx - 4, sy + 6, sx + 4, sy + 6, '#e8ffff', 2);
+        if (ratio > 0.5) drawGlint(ctx, sx, sy + 7, 3, '#a1ecff');
+      } else {
+        const heavy = !!(sl.isHammer || sl.isFinisher);
+        const pivot = sx - dir * 7;
+        const radius = sl.isHammer ? 28 : heavy ? 25 : 20;
+        const edge = sl.isHammer ? '#ff935d' : heavy ? '#ffc96d' : '#79ddeb';
+        drawPixelSlashArc(ctx, pivot, sy + 2, dir, progress, radius, '#fff6d4', edge, heavy);
+        if (heavy) drawPixelSlashArc(ctx, pivot, sy + 2, dir, Math.max(0.07, progress - 0.16),
+          radius - 5, '#ffe595', sl.isHammer ? '#b65755' : '#ce794e');
       }
-      ctx.globalAlpha = 1;
     }
+    ctx.restore();
   }
 
   private drawParticles(ctx: CanvasRenderingContext2D, state: GameState, camX: number, camY: number): void {
+    ctx.save();
     for (const pt of state.particles) {
       const x = Math.round(pt.x - camX);
       const y = Math.round(pt.y - camY);
       if (x < -12 || x > WORLD_VIEW_W + 12 || y < -12 || y > WORLD_VIEW_H + 12) continue;
       const life = Math.max(0, Math.min(1, pt.life / pt.maxLife));
       ctx.globalAlpha = life;
+      if (pt.glow) {
+        const seconds = Math.min(0.065, pt.maxLife - pt.life);
+        drawMotionStreak(ctx, x, y, pt.vx * seconds, pt.vy * seconds, Math.min(3, pt.size), pt.color, 0.54);
+      }
       ctx.fillStyle = pt.color;
       ctx.fillRect(x, y, pt.size, pt.size);
       if (pt.glow && life > 0.36) {
-        const length = pt.size + (life > 0.72 ? 3 : 1);
         const cx = x + Math.floor(pt.size / 2);
         const cy = y + Math.floor(pt.size / 2);
-        ctx.globalAlpha = life * 0.66;
-        ctx.fillRect(cx - Math.floor(length / 2), cy, length, 1);
-        ctx.fillRect(cx, cy - Math.floor(length / 2), 1, length);
-        ctx.fillStyle = '#fff5dc';
-        ctx.fillRect(cx, cy, 1, 1);
+        const arm = Math.min(4, Math.floor(pt.size / 2) + (life > 0.72 ? 2 : 1));
+        ctx.globalAlpha = life * 0.82;
+        drawGlint(ctx, cx, cy, arm, pt.color);
       }
     }
-    ctx.globalAlpha = 1;
-  }
-
-  private drawAtmosphereAndLights(
-    ctx: CanvasRenderingContext2D,
-    state: GameState,
-    p: BiomePalette,
-    camX: number,
-    camY: number,
-    t: number
-  ): void {
-    ctx.fillStyle = p.ambientTint;
-    ctx.fillRect(0, 0, WORLD_VIEW_W, WORLD_VIEW_H);
-    for (const prop of state.level.props) {
-      const fireflyLamp = prop.kind === 'firefly_lantern';
-      const vent = prop.kind === 'vent_grate';
-      const soup = prop.kind === 'soup_pot';
-      if (!fireflyLamp && !vent && !soup && prop.kind !== 'lantern' && prop.kind !== 'campfire') continue;
-      const lx = Math.round(prop.x - camX + (vent ? 24 : soup ? 12 : prop.kind === 'lantern' ? 13 : 10));
-      const ly = Math.round(prop.y - camY - (fireflyLamp ? 14 : prop.kind === 'lantern' ? 22 : 10));
-      if (lx < -40 || lx > WORLD_VIEW_W + 40) continue;
-      if (ly < -35 || ly > WORLD_VIEW_H + 35) continue;
-      const pulse = Math.sin(t * 6 + prop.x);
-      drawPixelGlow(ctx, lx, ly, 25 + pulse * 2, fireflyLamp ? 'mint' : vent ? 'ember' : 'honey', 0.25 + pulse * 0.04);
-    }
+    ctx.restore();
   }
 
   // ========================================================
@@ -1764,8 +1910,7 @@ export class GameRenderer {
   ): void {
     if (!state.bossTriggered || state.bossIntroTimer > 0) return;
     const boss = state.enemies.find((enemy) =>
-      enemy.alive && (enemy.kind === state.level.stageBossKind ||
-        (state.isCustomLevelTest && Math.abs(enemy.x - state.player.x) < 140 && isBossKind(enemy.kind)))
+      enemy.alive && enemy.kind === state.level.stageBossKind
     );
     if (!boss) return;
 
@@ -1903,6 +2048,10 @@ export class GameRenderer {
     const { player, cat } = state;
     const font = touchMode ? 18 : 15;
     drawStardewPanel(ctx, 16, 14, 524, 142);
+    drawRivet(ctx, 21, 19, '#ffe3aa');
+    drawRivet(ctx, 533, 19, '#ffe3aa');
+    drawRivet(ctx, 21, 149, '#ffe3aa');
+    drawRivet(ctx, 533, 149, '#ffe3aa');
 
     const heartCount = Math.ceil(player.maxHp / 2);
     const step = Math.min(27, Math.floor(165 / Math.max(1, heartCount)));
@@ -1944,6 +2093,7 @@ export class GameRenderer {
     drawPixelMeter(ctx, 27, 78, 254, 13, player.bondEnergy / 100,
       bondReady ? '#d99a2c' : '#36a9c5', bondReady ? '#fff1a5' : '#a6fbfc', 4);
     drawPixelMeter(ctx, 291, 78, 237, 13, dashCharge, '#5b9946', '#bce78c', 4);
+    if (bondReady && Math.sin(t * 5) > 0) drawGlint(ctx, 271, 66, 4, '#c3863d');
 
     for (let slot = 0; slot < player.weapons.length; slot++) {
       const wx = 27 + slot * 124;
@@ -2100,21 +2250,26 @@ export class GameRenderer {
   private drawComboCounterHD(ctx: CanvasRenderingContext2D, state: GameState, t: number): void {
     const count = state.player.comboCount;
     if (count < 2) return;
-    const pulse = count >= 6 ? Math.sin(t * 14) * 2 : 0;
-    drawStardewPanel(ctx, HD_WIDTH - 208, 140 + pulse, 192, 46, count >= 6 ? '#ffe89c' : '#f6e4bc');
+    const hot = count >= 6;
+    const y = 140 + (hot ? Math.round(Math.sin(t * 14) * 2) : 0);
+    const x = HD_WIDTH - 208;
+    drawStardewPanel(ctx, x, y, 192, 46, hot ? '#ffe89c' : '#f6e4bc');
+    if (hot) drawPixelGlow(ctx, x + 96, y + 17, 38, 'honey', 0.28);
+    drawGlint(ctx, x + 16, y + 19, hot ? 4 : 2, hot ? '#df7d32' : '#b57b48');
+    drawGlint(ctx, x + 175, y + 19, hot ? 4 : 2, hot ? '#df7d32' : '#b57b48');
     drawPixelText(
       ctx,
       `COMBO ×${count}!`,
-      HD_WIDTH - 112,
-      148 + pulse,
-      count >= 6 ? '#d1341f' : '#8c3c14',
+      x + 96,
+      y + 7,
+      hot ? '#b52f20' : '#8c3c14',
       21,
       'center',
-      '#fff5cc'
+      '#fff5cc',
+      142
     );
-    const ratio = state.player.comboDecayTimer / 3.8;
-    ctx.fillStyle = count >= 6 ? '#e84838' : '#d98a29';
-    ctx.fillRect(HD_WIDTH - 196, 177 + pulse, Math.round(168 * ratio), 4);
+    drawPixelMeter(ctx, x + 12, y + 32, 168, 8, state.player.comboDecayTimer / COMBO_COUNTER_DECAY,
+      hot ? '#be402b' : '#c58237', '#ffde83');
   }
 
   private drawMinimapHD(ctx: CanvasRenderingContext2D, state: GameState, t: number): void {
@@ -2141,24 +2296,27 @@ export class GameRenderer {
     const mw = panelW - 24;
     const mh = 76;
 
-    ctx.fillStyle = '#33241c';
-    ctx.fillRect(mx - 2, my - 2, mw + 4, mh + 4);
-    ctx.fillStyle =
-      state.level.biome === 'forest'
-        ? '#1a2e42'
-        : state.level.biome === 'mine'
-          ? '#161a2e'
-          : state.level.biome === 'volcano'
-            ? '#381519'
-            : state.level.biome === 'ruins'
-              ? '#452b3b'
-              : '#2f5e7d';
+    const palette = BIOME_PALETTES[state.level.biome];
+    drawItemWell(ctx, mx - 3, my - 3, mw + 6, mh + 6, palette.skyTop);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(mx, my, mw, mh);
+    ctx.clip();
+    ctx.fillStyle = palette.skyTop;
     ctx.fillRect(mx, my, mw, mh);
+    ctx.fillStyle = 'rgba(15, 16, 32, 0.48)';
+    ctx.fillRect(mx, my, mw, mh);
+    ctx.fillStyle = 'rgba(240, 234, 198, 0.1)';
+    for (let x = mx + 14; x < mx + mw; x += 16) {
+      for (let y = my + 12; y < my + mh; y += 12) ctx.fillRect(x, y, 1, 1);
+    }
 
     const { tiles } = state;
     const { widthTiles, heightTiles } = state.level;
     const scaleX = mw / (widthTiles * TILE_SIZE);
     const scaleY = mh / (heightTiles * TILE_SIZE);
+    const pw = Math.max(1, Math.ceil(TILE_SIZE * scaleX));
+    const ph = Math.max(2, Math.ceil(TILE_SIZE * scaleY));
 
     for (let ty = 0; ty < heightTiles; ty++) {
       for (let tx = 0; tx < widthTiles; tx++) {
@@ -2166,20 +2324,24 @@ export class GameRenderer {
         if (tile === TileType.Air) continue;
         const px = mx + Math.floor(tx * TILE_SIZE * scaleX);
         const py = my + Math.floor(ty * TILE_SIZE * scaleY);
-        const pw = Math.max(1, Math.ceil(TILE_SIZE * scaleX));
-        const ph = Math.max(2, Math.ceil(TILE_SIZE * scaleY));
         if (tile === TileType.Ground) {
-          ctx.fillStyle = ty > 0 && tiles[ty - 1][tx] === TileType.Air ? '#76c454' : '#855536';
+          ctx.fillStyle = palette.dirtMid;
         } else if (tile === TileType.Brick) {
-          ctx.fillStyle = '#9c8976';
+          ctx.fillStyle = palette.brickMid;
         } else if (tile === TileType.Water) {
-          ctx.fillStyle = '#5ac2e8';
+          ctx.fillStyle = palette.waterMid;
         } else if (tile === TileType.Lava) {
           ctx.fillStyle = '#ff6b24';
         } else {
           ctx.fillStyle = '#d99a4e';
         }
         ctx.fillRect(px, py, pw, ph);
+        if (tiles[ty - 1]?.[tx] === TileType.Air) {
+          const lip = tile === TileType.Ground ? palette.grassTop : tile === TileType.Brick ? palette.brickLight
+            : tile === TileType.Water ? palette.waterTop : tile === TileType.Lava ? '#ffcf70' : '#f3c58b';
+          ctx.fillStyle = lip;
+          ctx.fillRect(px, py, pw, 1);
+        }
       }
     }
 
@@ -2212,9 +2374,8 @@ export class GameRenderer {
       if (!e.alive) continue;
       const ex = mx + Math.round(e.x * scaleX);
       const ey = my + Math.round(e.y * scaleY);
-      if (e.kind === 'boss_slime' || e.kind === 'rock_golem') {
-        ctx.fillStyle = Math.sin(t * 8) > 0 ? '#ff4f7b' : '#ffe46b';
-        ctx.fillRect(ex - 2, ey - 2, 7, 6);
+      if (isBossKind(e.kind) || e.kind === 'rock_golem') {
+        drawGlint(ctx, ex + 1, ey + 1, 3, Math.sin(t * 8) > 0 ? '#ff4f7b' : '#ffe46b');
       } else {
         ctx.fillStyle = '#f04a4a';
         ctx.fillRect(ex, ey, 3, 3);
@@ -2224,8 +2385,8 @@ export class GameRenderer {
     // Clues (pulsing gold star)
     for (const clue of state.cluesOnMap) {
       if (clue.collected) continue;
-      ctx.fillStyle = Math.sin(t * 7) > -0.2 ? '#fff480' : '#ffaa33';
-      ctx.fillRect(mx + Math.round(clue.x * scaleX) - 1, my + Math.round(clue.y * scaleY) - 1, 5, 5);
+      drawGlint(ctx, mx + Math.round(clue.x * scaleX), my + Math.round(clue.y * scaleY), 2,
+        Math.sin(t * 7) > -0.2 ? '#fff480' : '#ffaa33');
     }
 
     // Seal Pedestal
@@ -2237,17 +2398,23 @@ export class GameRenderer {
     // Jett & Dandan
     ctx.fillStyle = '#e8c78d';
     ctx.fillRect(mx + Math.round(state.cat.x * scaleX), my + Math.round(state.cat.y * scaleY), 3, 3);
-    ctx.fillStyle = Math.sin(t * 9) > -0.3 ? '#ffffff' : '#ffef9c';
-    ctx.fillRect(mx + Math.round(state.player.x * scaleX) - 1, my + Math.round(state.player.y * scaleY) - 1, 5, 5);
+    const px = mx + Math.round(state.player.x * scaleX);
+    const py = my + Math.round(state.player.y * scaleY);
+    ctx.fillStyle = '#231d2e';
+    ctx.fillRect(px - 2, py - 2, 5, 5);
+    drawGlint(ctx, px, py, 2, Math.sin(t * 9) > -0.3 ? '#ffffff' : '#ffdf80');
 
     // Camera viewport outline
     const vx = mx + Math.round(state.cameraX * scaleX);
     const vy = my + Math.round(state.cameraY * scaleY);
     const vw = Math.min(mw, Math.round(WORLD_VIEW_W * scaleX));
     const vh = Math.min(mh, Math.round(WORLD_VIEW_H * scaleY));
-    ctx.strokeStyle = 'rgba(255, 245, 200, 0.72)';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(vx, vy, vw, vh);
+    ctx.fillStyle = 'rgba(255, 245, 200, 0.7)';
+    ctx.fillRect(vx, vy, vw, 1);
+    ctx.fillRect(vx, vy + vh - 1, vw, 1);
+    ctx.fillRect(vx, vy, 1, vh);
+    ctx.fillRect(vx + vw - 1, vy, 1, vh);
+    ctx.restore();
   }
 
   private drawSpeakerPortraitHD(
@@ -2256,10 +2423,15 @@ export class GameRenderer {
     x: number,
     y: number
   ): void {
-    ctx.fillStyle = '#472515';
-    ctx.fillRect(x, y, 108, 108);
-    ctx.fillStyle = '#e8cf9d';
-    ctx.fillRect(x + 4, y + 4, 100, 100);
+    const fill = speaker === 'boss' || speaker === 'golem' ? '#ce9b8d'
+      : speaker === 'xiaojing' ? '#b6cbb2' : '#e8cf9d';
+    drawStardewPanel(ctx, x, y, 108, 108);
+    drawItemWell(ctx, x + 7, y + 7, 94, 94, fill);
+    ctx.fillStyle = 'rgba(255, 245, 218, 0.23)';
+    ctx.fillRect(x + 13, y + 14, 82, 1);
+    ctx.fillStyle = 'rgba(95, 57, 47, 0.15)';
+    ctx.fillRect(x + 20, y + 83, 68, 7);
+    ctx.fillRect(x + 26, y + 81, 56, 11);
     ctx.imageSmoothingEnabled = false;
 
     if (speaker === 'dandan') {
@@ -2282,6 +2454,8 @@ export class GameRenderer {
     } else {
       ctx.drawImage(this.atlas.mushrooms.golden.normal, x + 22, y + 22, 64, 64);
     }
+    drawGlint(ctx, x + 10, y + 10, 3, '#e6b970');
+    drawGlint(ctx, x + 97, y + 97, 3, '#e6b970');
   }
 
   private drawDialogueBoxHD(ctx: CanvasRenderingContext2D, state: GameState, t: number, touchMode: boolean): void {
@@ -2535,11 +2709,34 @@ export class GameRenderer {
     if (state.mode === 'title') {
       const resumeIndex = state.player.clues.length > 0
         ? getAdventureResumeIndex(state.player.clues, state.saveData.xiaoJingRescued) : null;
-      // Minimalist Iconic Carved Title Plaque — ONLY "蛋蛋闯关记"!
-      drawStardewPanel(ctx, 390, 22, 500, 92);
+      ctx.save();
+      for (let band = 0; band < 8; band++) {
+        ctx.globalAlpha = 0.31 * (1 - band / 8);
+        ctx.fillStyle = '#22233e';
+        ctx.fillRect(0, band * 24, HD_WIDTH, 24);
+      }
+      for (let i = 0; i < 24; i++) {
+        const x = 36 + i * 52 + Math.round(Math.sin(t * 0.9 + i * 1.8) * 15);
+        const y = 338 + (i * 71) % 260 + Math.round(Math.sin(t * 1.6 + i) * 12);
+        ctx.globalAlpha = 0.2 + (1 + Math.sin(t * 2.4 + i * 2.7)) * 0.21;
+        if (i % 4 === 0) drawGlint(ctx, x, y, 3, '#ffd78b');
+        else {
+          ctx.fillStyle = i % 2 === 0 ? '#ffe5a3' : '#cef2d1';
+          ctx.fillRect(x, y, 3, 3);
+        }
+      }
+      ctx.restore();
+
+      drawStardewPanel(ctx, 390, 22, 500, 92, '#f4d79b');
+      ctx.fillStyle = '#c99358';
+      ctx.fillRect(474, 34, 332, 1);
+      ctx.fillRect(474, 97, 332, 1);
+      drawGlint(ctx, 474, 97, 3, '#b8834a');
+      drawGlint(ctx, 806, 97, 3, '#b8834a');
+      drawPixelGlow(ctx, 844, 66, 38, 'honey', 0.25 + Math.sin(t * 3) * 0.07);
       ctx.drawImage(this.atlas.mushrooms.red.normal, 416, 46, 42, 42);
       ctx.drawImage(this.atlas.totem.normal, 822, 42, 44, 48);
-      drawPixelText(ctx, '蛋 蛋 闯 关 记', 640, 44, '#6e2d14', 44, 'center', '#fae6b1');
+      drawPixelText(ctx, '蛋 蛋 闯 关 记', 640, 43, '#783719', 44, 'center', '#af6c40', 340, '#fff0bd');
 
       // 6 Clickable Biome Stage Cards (2x3 grid)
       ALL_LEVELS.forEach((lvl, idx) => {
@@ -2556,6 +2753,27 @@ export class GameRenderer {
           card.h,
           selected ? '#ffeb9e' : '#ebd3a2'
         );
+        const palette = BIOME_PALETTES[lvl.biome];
+        const tileX = card.x + 10;
+        const tileY = card.y + 10;
+        drawItemWell(ctx, tileX, tileY, 36, 36, palette.skyMid, selected);
+        ctx.fillStyle = palette.sunColor;
+        ctx.fillRect(tileX + 24, tileY + 7, 5, 5);
+        ctx.fillStyle = palette.farHill;
+        ctx.fillRect(tileX + 2, tileY + 17, 32, 16);
+        ctx.fillRect(tileX + 6, tileY + 13, 12, 4);
+        ctx.fillStyle = palette.midHillShade;
+        ctx.fillRect(tileX + 17, tileY + 20, 17, 13);
+        ctx.fillStyle = palette.grassTop;
+        ctx.fillRect(tileX + 2, tileY + 26, 32, 2);
+        ctx.fillStyle = palette.dirtMid;
+        ctx.fillRect(tileX + 2, tileY + 28, 32, 5);
+        ctx.fillStyle = palette.pebble;
+        ctx.fillRect(tileX + 11, tileY + 30, 4, 1);
+        ctx.fillRect(tileX + 24, tileY + 31, 3, 1);
+        if (selected) {
+          drawGlint(ctx, card.x + card.w - 19, card.y + 18, Math.sin(t * 6) > 0 ? 4 : 3, '#bf8442');
+        }
         drawPixelText(
           ctx,
           `[${idx + 1}] ${lvl.shortName}`,
@@ -2638,26 +2856,6 @@ export class GameRenderer {
         'center',
         ''
       );
-
-      // Creative Workshop Level Editor Button!
-      drawStardewPanel(
-        ctx,
-        TITLE_EDITOR_BTN.x,
-        TITLE_EDITOR_BTN.y,
-        TITLE_EDITOR_BTN.w,
-        TITLE_EDITOR_BTN.h,
-        '#c2f0ff'
-      );
-      drawPixelText(
-        ctx,
-        '🎨 工坊',
-        TITLE_EDITOR_BTN.x + TITLE_EDITOR_BTN.w / 2,
-        TITLE_EDITOR_BTN.y + 15,
-        '#194d6e',
-        16,
-        'center',
-        ''
-      );
       return;
     }
 
@@ -2697,20 +2895,14 @@ export class GameRenderer {
         'center',
         ''
       );
-      // Clickable Return to Homestead / Return to Editor buttons!
+      // Clickable Return to Homestead / Resume buttons!
       drawStardewPanel(ctx, 390, 422, 236, 48, '#c8f2b6');
       drawPixelText(ctx, '🏡 返回星露农舍 [B]', 508, 437, '#245916', 16, 'center', '');
       this.interactiveButtons.push({ id: 'go_homestead', rect: { x: 390, y: 422, w: 236, h: 48 } });
 
-      if (state.isCustomLevelTest) {
-        drawStardewPanel(ctx, 654, 422, 236, 48, '#c2f0ff');
-        drawPixelText(ctx, '🎨 返回创意工坊', 772, 437, '#194d6e', 16, 'center', '');
-        this.interactiveButtons.push({ id: 'back_to_editor', rect: { x: 654, y: 422, w: 236, h: 48 } });
-      } else {
-        drawStardewPanel(ctx, 654, 422, 236, 48, '#ffe79c');
-        drawPixelText(ctx, '▶ 继续闯关', 772, 437, '#5c2610', 16, 'center', '');
-        this.interactiveButtons.push({ id: 'resume_game', rect: { x: 654, y: 422, w: 236, h: 48 } });
-      }
+      drawStardewPanel(ctx, 654, 422, 236, 48, '#ffe79c');
+      drawPixelText(ctx, '▶ 继续闯关', 772, 437, '#5c2610', 16, 'center', '');
+      this.interactiveButtons.push({ id: 'resume_game', rect: { x: 654, y: 422, w: 236, h: 48 } });
       return;
     }
 
@@ -2720,7 +2912,7 @@ export class GameRenderer {
       drawStardewPanel(ctx, 350, 198, 580, 266);
       drawPixelText(
         ctx,
-        state.isCustomLevelTest ? '✦ 创意工坊自制关卡过关！ ✦' : '✦ 关 卡 通 关 ✦',
+        '✦ 关 卡 通 关 ✦',
         640,
         222,
         '#3e7a24',
@@ -2730,9 +2922,7 @@ export class GameRenderer {
       );
       drawPixelText(
         ctx,
-        state.isCustomLevelTest
-          ? state.level.name
-          : `小井的线索 ${state.player.clues.length}/${ALL_CLUE_IDS.length}`,
+        `小井的线索 ${state.player.clues.length}/${ALL_CLUE_IDS.length}`,
         640,
         274,
         UI_COLORS.inkDark,
@@ -2750,19 +2940,17 @@ export class GameRenderer {
         'center',
         ''
       );
-      const primary = { x: state.isCustomLevelTest ? 500 : 396, y: 387, w: 280, h: 50 };
+      const primary = { x: 396, y: 387, w: 280, h: 50 };
       const ready = state.stageClearTimer > 0.7;
       const next = ALL_LEVELS[state.levelIndex + 1];
       drawStardewPanel(ctx, primary.x, primary.y, primary.w, primary.h, ready ? '#ffe79c' : '#ebd3a2');
-      drawPixelText(ctx, state.isCustomLevelTest ? '返回工坊' : `下一关 · ${next?.shortName ?? '完成冒险'}`,
+      drawPixelText(ctx, `下一关 · ${next?.shortName ?? '完成冒险'}`,
         primary.x + primary.w / 2, 403, '#5b351b', 17, 'center', '');
       if (ready) this.interactiveButtons.push({ id: 'confirm_transition', rect: primary });
-      if (!state.isCustomLevelTest) {
-        const home = { x: 692, y: 387, w: 190, h: 50 };
-        drawStardewPanel(ctx, home.x, home.y, home.w, home.h, '#c8f2b6');
-        drawPixelText(ctx, '回农舍', home.x + home.w / 2, 403, '#245916', 17, 'center', '');
-        this.interactiveButtons.push({ id: 'go_homestead', rect: home });
-      }
+      const home = { x: 692, y: 387, w: 190, h: 50 };
+      drawStardewPanel(ctx, home.x, home.y, home.w, home.h, '#c8f2b6');
+      drawPixelText(ctx, '回农舍', home.x + home.w / 2, 403, '#245916', 17, 'center', '');
+      this.interactiveButtons.push({ id: 'go_homestead', rect: home });
       return;
     }
 

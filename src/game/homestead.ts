@@ -70,7 +70,7 @@ export const HOMESTEAD_STATIONS: HomesteadStation[] = [
     tileX: 62,
     tileY: 15,
     label: '冒险出发路牌',
-    subtitle: '选关出发 (1~6关) 或进入创意工坊',
+    subtitle: '自由选择第 1 ~ 6 关开启冒险！',
   },
 ];
 
@@ -185,8 +185,7 @@ export function updateHomesteadAmbient(state: GameState, dt: number): void {
 export type HomesteadActionResult =
   | { type: 'handled' }
   | { type: 'launch_stage'; stageIndex: number }
-  | { type: 'start_boss_rush' }
-  | { type: 'open_editor' };
+  | { type: 'start_boss_rush' };
 
 export function handleHomesteadButton(
   state: GameState,
@@ -399,11 +398,6 @@ export function handleHomesteadButton(
       state.homesteadModal = null;
       return { type: 'launch_stage', stageIndex: idx };
     }
-  }
-
-  if (buttonId === 'open_editor') {
-    state.homesteadModal = null;
-    return { type: 'open_editor' };
   }
 
   return { type: 'handled' };

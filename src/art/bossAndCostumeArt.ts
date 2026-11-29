@@ -1,6 +1,6 @@
 import { getBossArenaBounds, getQueenSweepBands } from '../game/enemies';
 import { CatState, EnemyState, GameState, JettCostume, WORLD_VIEW_W } from '../game/types';
-import { drawPixelLine } from './pixelRenderer';
+import { drawPixelGlow, drawPixelLine, drawPixelRibbonTrail } from './pixelRenderer';
 
 export function drawBossAttackMarkers(
   ctx: CanvasRenderingContext2D,
@@ -44,13 +44,16 @@ function drawBossAttackMarker(
       const y = band.y - camY;
       ctx.fillStyle = floor ? 'rgba(109, 231, 166, 0.18)' : 'rgba(193, 146, 255, 0.19)';
       ctx.fillRect(x, y - band.radius, w, 2 * band.radius);
+      ctx.fillStyle = floor ? 'rgba(91, 191, 145, 0.42)' : 'rgba(159, 117, 221, 0.45)';
+      ctx.fillRect(x, y - band.radius, w, 1);
+      ctx.fillRect(x, y + band.radius - 1, w, 1);
       ctx.fillStyle = floor ? '#a6f2c5' : '#dec5fb';
       for (let offset = phase; offset < w - 6; offset += 24) {
         const dx = attack.direction > 0 ? offset : w - offset;
         ctx.fillRect(x + dx - 4, y - band.radius, 8, 1);
         ctx.fillRect(x + dx - 4, y + band.radius - 1, 8, 1);
-        ctx.fillRect(x + dx - 2, y, 5, 1);
-        ctx.fillRect(x + dx + attack.direction * 2, y - 1, 1, 3);
+        drawPixelLine(ctx, x + dx - attack.direction * 2, y - 2, x + dx + attack.direction * 2, y, ctx.fillStyle);
+        drawPixelLine(ctx, x + dx + attack.direction * 2, y, x + dx - attack.direction * 2, y + 2, ctx.fillStyle);
       }
     }
     const tx = Math.round(attack.returnX - camX);
@@ -67,10 +70,8 @@ function drawBossAttackMarker(
         (boss.state === 'telegraph' || boss.state === 'jump')) {
       const x = Math.round(attack.landingX - camX);
       const y = Math.round(attack.landingY - camY);
-      ctx.fillStyle = '#15637d';
-      ctx.fillRect(x - 23, y - 5, 46, 5);
+      drawLandingTrim(ctx, x, y, 23, '#15637d', '#a2f6ff', 1);
       ctx.fillStyle = '#a2f6ff';
-      ctx.fillRect(x - 21, y - 5, 42, 2);
       ctx.fillRect(x - 2, y - 17, 4, 8);
       ctx.fillRect(x - 5, y - 10, 10, 2);
       ctx.fillRect(x - 2, y - 8, 4, 2);
@@ -100,10 +101,7 @@ function drawBossAttackMarker(
       const x = Math.round(target.x - camX);
       const y = target.y - camY;
       const progress = airborne ? 1 : Math.min(1, 1 - boss.stateTimer / 0.76);
-      ctx.fillStyle = '#641f30';
-      ctx.fillRect(x - 12, y - 4, 24, 4);
-      ctx.fillStyle = '#ff7950';
-      ctx.fillRect(x - 10, y - 4, Math.round(20 * progress), 2);
+      drawLandingTrim(ctx, x, Math.round(y), 12, '#641f30', '#ff7950', progress);
       ctx.fillStyle = '#ffde8a';
       ctx.fillRect(x - 1, y - 12, 2, 6);
       ctx.fillRect(x - 1, y - 4, 2, 2);
@@ -111,6 +109,25 @@ function drawBossAttackMarker(
   } else if (attack?.kind === 'charge' && boss.state === 'telegraph') {
     drawChargeArrows(ctx, state, boss, camX, camY, '#793440', '#ffd771');
   }
+}
+
+function drawLandingTrim(
+  ctx: CanvasRenderingContext2D,
+  x: number, floor: number, reach: number,
+  shade: string, light: string, progress: number,
+): void {
+  const left = x - reach;
+  const right = x + reach;
+  ctx.fillStyle = shade;
+  ctx.fillRect(left, floor - 4, 2 * reach, 4);
+  ctx.fillStyle = light;
+  ctx.fillRect(left + 2, floor - 4, Math.round((2 * reach - 4) * Math.max(0, Math.min(1, progress))), 1);
+  ctx.fillRect(left, floor - 6, 2, 5);
+  ctx.fillRect(right - 2, floor - 6, 2, 5);
+  ctx.fillStyle = '#fff1cb';
+  ctx.fillRect(left + 2, floor - 5, 3, 1);
+  ctx.fillRect(right - 5, floor - 5, 3, 1);
+  ctx.fillRect(x - 1, floor - 2, 3, 1);
 }
 
 function drawLizardAttackMarker(
@@ -144,8 +161,8 @@ function drawLizardAttackMarker(
     const y = Math.round(landing.y - camY);
     ctx.fillStyle = 'rgba(251, 115, 85, 0.24)';
     ctx.fillRect(x - 9, y - 18, 18, 18);
+    drawLandingTrim(ctx, x, y, 9, '#8d383d', '#ffc68f', 1);
     ctx.fillStyle = '#ffc68f';
-    ctx.fillRect(x - 9, y - 3, 18, 2);
     ctx.fillRect(x - 2, y - 12, 4, 4);
     ctx.fillStyle = '#ffefba';
     ctx.fillRect(x - 1, y - 1, 2, 2);
@@ -235,6 +252,10 @@ function drawRushBand(
   const y = Math.round(floor);
   ctx.fillStyle = haze;
   ctx.fillRect(l, y - height, r - l, height);
+  ctx.fillStyle = bright;
+  ctx.fillRect(l, y - 1, r - l, 1);
+  ctx.fillRect(l, y - height, 2, 4);
+  ctx.fillRect(r - 2, y - height, 2, 4);
   const offset = Math.floor(elapsed * 54) % 18;
   for (let dx = offset; dx < r - l; dx += 18) {
     const x = facing > 0 ? l + dx : r - dx;
@@ -283,10 +304,7 @@ function drawGolemAttackMarker(
   ctx.fillRect(impactX - reach, impactY - 22, 2 * reach, 22);
   ctx.fillStyle = attack.onSeam ? 'rgba(139, 239, 210, 0.34)' : 'rgba(250, 134, 118, 0.25)';
   ctx.fillRect(impactX - reach + 2, impactY - 6, 2 * reach - 4, 7);
-  ctx.fillStyle = amber;
-  ctx.fillRect(impactX - reach + 4, impactY - 1, 2 * reach - 8, 2);
-  ctx.fillRect(impactX - reach, impactY - 7, 2, 6);
-  ctx.fillRect(impactX + reach - 2, impactY - 7, 2, 6);
+  drawLandingTrim(ctx, impactX, impactY, reach, '#683d50', attack.onSeam ? '#bfffe3' : amber, 1);
   drawPixelLine(ctx, impactX - 5, impactY - 16, impactX + 5, impactY - 7, amber);
   drawPixelLine(ctx, impactX + 5, impactY - 16, impactX - 5, impactY - 7, amber);
 
@@ -301,8 +319,8 @@ function drawGolemAttackMarker(
     drawPixelLine(ctx, x - 8, top - 4, x - 3, top - 1, '#8db6da');
     drawPixelLine(ctx, x - 3, top - 1, x + 2, top + 3, '#d6e8fb', 2);
     drawPixelLine(ctx, x + 2, top + 3, x + 8, top - 2, '#8db6da');
-    ctx.fillStyle = '#c1d0fa';
-    ctx.fillRect(x - 8, y - 4, 16, 2);
+    drawLandingTrim(ctx, x, y, 8, '#44476d', '#c1d0fa', 1);
+    ctx.fillStyle = '#e9f2ff';
     ctx.fillRect(x - 1, y - 8, 2, 4);
   }
 }
@@ -329,6 +347,8 @@ function drawChargeArrows(
     ctx.fillStyle = highlight;
     ctx.fillRect(x - 2, y - 4, 5, 2);
     ctx.fillRect(x + boss.facing * 2, y - 6, 2, 4);
+    ctx.fillStyle = '#fff0bc';
+    ctx.fillRect(x + boss.facing * 2, y - 6, 1, 1);
   }
 }
 
@@ -351,6 +371,10 @@ export function drawCrystalRoller(
   ctx.fillStyle = shell;
   ctx.fillRect(x - r + 2, y - r + bevel + 1, 2 * r - 4, 2 * (r - bevel) - 2);
   ctx.fillRect(x - r + bevel + 1, y - r + 2, 2 * (r - bevel) - 2, 2 * r - 4);
+  if (r >= 5) {
+    drawPixelLine(ctx, x - r + 2, y - 1, x - 1, y - r + 2, edge);
+    drawPixelLine(ctx, x + 1, y + r - 2, x + r - 2, y + 1, '#3d4363');
+  }
   const orbit = r - 3;
   const tipX = x + Math.round(Math.cos(angle) * orbit);
   const tipY = y + Math.round(Math.sin(angle) * orbit);
@@ -374,6 +398,10 @@ export function drawGolemCore(
   const recovering = boss.state === 'recover';
   const cx = x + 14;
   const cy = y + 14;
+  if (charged || exposed || recovering) {
+    drawPixelGlow(ctx, cx, cy, exposed ? 15 : 12, exposed ? 'mint' : 'ember',
+      0.22 + 0.1 * Math.sin(t * 11));
+  }
   if (exposed || recovering) {
     ctx.fillStyle = exposed ? 'rgba(135, 255, 221, 0.32)' : 'rgba(255, 196, 121, 0.24)';
     ctx.fillRect(cx - 9, cy - 5, 19, 11);
@@ -383,8 +411,12 @@ export function drawGolemCore(
     ctx.fillStyle = exposed ? '#85ffe0' : '#ffca86';
     ctx.fillRect(cx - 4, cy - 2, 9, 5);
     ctx.fillRect(cx - 2, cy - 4, 5, 9);
+    ctx.fillStyle = exposed ? '#369ba8' : '#c05b60';
+    ctx.fillRect(cx + 1, cy + 2, 3, 2);
+    ctx.fillRect(cx + 3, cy, 2, 2);
     ctx.fillStyle = '#fff8db';
     ctx.fillRect(cx - 1, cy - 2, 3, 4);
+    ctx.fillRect(cx - 3, cy - 2, 1, 2);
     if (exposed) {
       const orbit = Math.round(Math.sin(t * 9) * 2);
       ctx.fillRect(cx + 8, cy - 7 + orbit, 2, 2);
@@ -421,17 +453,21 @@ export function drawJettCostumeOverlay(
   const neckY = drawY + (isLoaf ? 9 : 8);
 
   if (costume === 'scarf') {
-    // Cozy crimson knit scarf wrapped around neck with fluttering tail!
-    const flutter = Math.round(Math.sin(t * 9) * 1.2);
+    const flutter = Math.round(Math.sin(t * 9) * 1.8);
+    const tailX = neckX - cat.facing * 8;
+    drawPixelRibbonTrail(ctx, [
+      { x: tailX, y: neckY + 2 + flutter },
+      { x: neckX - cat.facing * 5, y: neckY + 2 - flutter },
+      { x: neckX, y: neckY + 1 },
+    ], '#97213a', '#ff8276', 3);
     ctx.fillStyle = '#8c1d24';
     ctx.fillRect(neckX - 3, neckY, 7, 3);
     ctx.fillStyle = '#e83b44';
     ctx.fillRect(neckX - 2, neckY, 5, 2);
-    const tailX = cat.facing > 0 ? neckX - 6 : neckX + 4;
-    ctx.fillStyle = '#e83b44';
-    ctx.fillRect(tailX, neckY + 1 + flutter, 4, 2);
     ctx.fillStyle = '#ffe56b';
-    ctx.fillRect(tailX + (cat.facing > 0 ? 0 : 3), neckY + 1 + flutter, 1, 2);
+    ctx.fillRect(tailX, neckY + 2 + flutter, 1, 1);
+    ctx.fillStyle = '#ffa08a';
+    ctx.fillRect(neckX - 1, neckY, 2, 1);
   } else if (costume === 'bow') {
     // Cute bright pink ribbon bow between Jett's ears!
     ctx.fillStyle = '#9e2658';
@@ -441,6 +477,9 @@ export function drawJettCostumeOverlay(
     ctx.fillRect(headX + 1, headY - 1, 2, 2);
     ctx.fillStyle = '#fff0f7';
     ctx.fillRect(headX, headY - 1, 1, 2);
+    ctx.fillStyle = '#ffb9d6';
+    ctx.fillRect(headX - 2, headY - 2, 2, 1);
+    ctx.fillRect(headX + 2, headY - 2, 1, 1);
   } else if (costume === 'straw_hat') {
     // Miniature Stardew farmer straw hat matching Xiao Jing!
     ctx.fillStyle = '#5c3416';
@@ -450,12 +489,18 @@ export function drawJettCostumeOverlay(
     ctx.fillRect(headX - 3, headY - 4, 7, 3);
     ctx.fillStyle = '#e84848';
     ctx.fillRect(headX - 3, headY - 2, 7, 1);
+    ctx.fillStyle = '#fff3ad';
+    ctx.fillRect(headX - 2, headY - 4, 4, 1);
+    ctx.fillStyle = '#bc7b36';
+    ctx.fillRect(headX + 2, headY - 3, 2, 1);
   } else if (costume === 'eyepatch') {
     // Dashing pirate eyepatch across Jett's front eye!
     ctx.fillStyle = '#241c24';
     ctx.fillRect(headX - 3, headY + 2, 7, 1);
     const patchX = cat.facing > 0 ? headX + 1 : headX - 2;
     ctx.fillRect(patchX, headY + 2, 3, 3);
+    ctx.fillStyle = '#775167';
+    ctx.fillRect(patchX, headY + 2, 2, 1);
     ctx.fillStyle = '#ffd852';
     ctx.fillRect(patchX + 1, headY + 3, 1, 1);
   } else if (costume === 'crown') {
@@ -469,6 +514,10 @@ export function drawJettCostumeOverlay(
     ctx.fillRect(headX + 3, headY - 6, 2, 2);
     ctx.fillStyle = '#ff4d6d';
     ctx.fillRect(headX, headY - 3, 2, 2);
+    ctx.fillStyle = '#fff7bb';
+    ctx.fillRect(headX, headY - 7, 1, 2);
+    ctx.fillRect(headX - 3, headY - 4, 2, 1);
+    ctx.fillRect(headX, headY - 3, 1, 1);
   }
 }
 
@@ -525,6 +574,25 @@ export function drawCustomBiomeBoss(
     ctx.fillRect(sx + 8, sy - 6 + bob + sqY, 14, 6);
     ctx.fillStyle = '#e84848';
     ctx.fillRect(sx + 8, sy - 1 + bob + sqY, 14, 2);
+    if (!flash) {
+      const headY = sy + bob + sqY;
+      ctx.fillStyle = '#7c5596';
+      ctx.fillRect(sx + 6, headY + 15, 3, 5);
+      ctx.fillRect(sx + 23, headY + 17, 2, 4);
+      ctx.fillStyle = '#362551';
+      ctx.fillRect(sx + 7, headY + 22, 6, 2);
+      ctx.fillRect(sx + 19, headY + 21, 4, 3);
+      ctx.fillStyle = '#8b502a';
+      ctx.fillRect(sx + 15, sy + 27 + sqY, 1, 6);
+      ctx.fillStyle = '#b8452d';
+      ctx.fillRect(sx + 22, headY + 4, 1, 8);
+      ctx.fillStyle = '#ffdb79';
+      ctx.fillRect(sx + 11, headY + 3, 5, 1);
+      ctx.fillRect(sx + 10, headY + 11, 3, 1);
+      ctx.fillStyle = '#896040';
+      ctx.fillRect(sx + 9, headY - 5, 7, 1);
+      ctx.fillRect(sx + 4, headY + 1, 5, 1);
+    }
     if (exposed) {
       ctx.fillStyle = '#351f4a';
       ctx.fillRect(sx + 10, sy + 16 + bob, 10, 9);
@@ -552,6 +620,9 @@ export function drawCustomBiomeBoss(
     ctx.fillRect(scX + 2, sy + 6 + swing, 3, 22);
     ctx.fillStyle = '#d9ecf5';
     ctx.fillRect(f > 0 ? scX + 3 : scX - 7, sy + 4 + swing, 10, 4);
+    const bladeX = f > 0 ? scX + 3 : scX - 7;
+    ctx.fillStyle = '#829bbd';
+    ctx.fillRect(bladeX + (f > 0 ? 0 : 3), sy + 7 + swing, 7, 1);
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(f > 0 ? scX + 5 : scX - 5, sy + 5 + swing, 7, 2);
     return true;
@@ -579,6 +650,16 @@ export function drawCustomBiomeBoss(
     ctx.fillRect(sx + 4, sy + 8 + sqY, 28, 15);
     ctx.fillStyle = hi;
     ctx.fillRect(sx + 8, sy + 9 + sqY, 20, 5);
+    if (!flash) {
+      ctx.fillStyle = '#9a2c43';
+      ctx.fillRect(sx + 5, sy + 19 + sqY, 26, 3);
+      ctx.fillRect(sx + 8, sy + 17 + sqY, 1, 3);
+      ctx.fillRect(sx + 27, sy + 15 + sqY, 2, 5);
+      ctx.fillStyle = '#ffba8b';
+      ctx.fillRect(sx + 8, sy + 10 + sqY, 8, 1);
+      ctx.fillRect(sx + 17, sy + 11 + sqY, 3, 1);
+      ctx.fillRect(sx + 28, sy + 14 + sqY, 2, 1);
+    }
     // Pirate Captain Tricorne Hat with Gold Skull!
     ctx.fillStyle = '#241c2e';
     ctx.fillRect(sx + 5, sy + sqY, 26, 7);
@@ -607,6 +688,10 @@ export function drawCustomBiomeBoss(
     ctx.fillRect(guardX + 2, guardY, 12, 3);
     ctx.fillStyle = '#fff4c4';
     ctx.fillRect(guardX + 5, guardY + 6, 6, 2);
+    ctx.fillStyle = '#a63246';
+    ctx.fillRect(guardX + 3, guardY + 12, 10, 2);
+    ctx.fillStyle = '#ff9774';
+    ctx.fillRect(guardX + 3, guardY + 5, 2, 4);
     if (open) {
       ctx.fillStyle = '#c6fbff';
       ctx.fillRect(sx + 12, sy - 8 + bob, 3, 3);
@@ -619,12 +704,7 @@ export function drawCustomBiomeBoss(
     const warding = e.state === 'telegraph';
     const upper = e.queenSweep?.lane === 'canopy';
     const glowPulse = (warding ? 0.36 : 0.22) + Math.sin(t * 7) * 0.09;
-    ctx.fillStyle = upper
-      ? `rgba(205, 153, 255, ${glowPulse})`
-      : `rgba(140, 245, 204, ${glowPulse})`;
-    ctx.beginPath();
-    ctx.arc(sx + 16, sy + 16, 22, 0, Math.PI * 2);
-    ctx.fill();
+    drawPixelGlow(ctx, sx + 16, sy + 14, 24, upper ? 'violet' : 'mint', glowPulse);
 
     // Flowing glowing dress stem
     ctx.fillStyle = '#2d1c45';
@@ -645,6 +725,17 @@ export function drawCustomBiomeBoss(
     ctx.fillStyle = flash ? '#ffffff' : '#8b5cf6';
     ctx.fillRect(sx, sy + 4 + bob, 32, 11);
     ctx.fillRect(sx + 6, sy - 1 + bob, 20, 6);
+    if (!flash) {
+      ctx.fillStyle = '#5d389d';
+      ctx.fillRect(sx + 1, sy + 13 + bob, 30, 2);
+      ctx.fillRect(sx + 28, sy + 8 + bob, 3, 5);
+      ctx.fillStyle = '#c599ff';
+      ctx.fillRect(sx + 7, sy + bob, 17, 1);
+      ctx.fillRect(sx + 2, sy + 5 + bob, 10, 1);
+      ctx.fillStyle = '#b49ad1';
+      ctx.fillRect(sx + 11, sy + 27 + bob, 10, 3);
+      ctx.fillRect(sx + 19, sy + 25 + bob, 2, 3);
+    }
     // Glowing cyan spots & tiny star crown
     ctx.fillStyle = '#8ef7ff';
     ctx.fillRect(sx + 4, sy + 7 + bob, 5, 4);
@@ -652,6 +743,12 @@ export function drawCustomBiomeBoss(
     ctx.fillRect(sx + 24, sy + 8 + bob, 4, 4);
     ctx.fillStyle = '#ffe566';
     ctx.fillRect(sx + 12, sy - 5 + bob, 8, 4);
+    ctx.fillStyle = '#f3ffef';
+    ctx.fillRect(sx + 5, sy + 7 + bob, 2, 1);
+    ctx.fillRect(sx + 16, sy + 3 + bob, 3, 2);
+    ctx.fillRect(sx + 25, sy + 8 + bob, 2, 1);
+    ctx.fillStyle = '#fff4b0';
+    ctx.fillRect(sx + 13, sy - 5 + bob, 4, 1);
     if (e.state === 'recover') {
       ctx.fillStyle = '#fff1bb';
       ctx.fillRect(sx - 5, sy + 13 + bob, 3, 3);
@@ -680,10 +777,31 @@ export function drawCustomBiomeBoss(
     ctx.fillRect(sx + 3, sy + 9 + sqY + runBob, 32, 14);
     ctx.fillStyle = belly;
     ctx.fillRect(sx + 6, sy + 18 + sqY + runBob, 26, 5);
+    if (!flash) {
+      const bodyY = sy + sqY + runBob;
+      for (let i = 0; i < 4; i++) {
+        const plateX = sx + 5 + i * 7;
+        ctx.fillStyle = '#602033';
+        ctx.fillRect(plateX + 1, bodyY + 11, 5, 6);
+        ctx.fillStyle = '#bc4d43';
+        ctx.fillRect(plateX, bodyY + 10, 5, 2);
+        ctx.fillStyle = '#ffb459';
+        ctx.fillRect(plateX + 1, bodyY + 18 + i % 2, 3, 1);
+      }
+      ctx.fillStyle = '#d34d35';
+      ctx.fillRect(sx + 6, bodyY + 22, 26, 1);
+    }
     // Glowing incandescent molten dorsal fins along back (visual cue for S+J pogo!)
     for (let i = 0; i < 4; i++) {
+      const finX = sx + 6 + i * 7;
+      const finY = sy + 3 + sqY + runBob;
       ctx.fillStyle = i % 2 === 0 ? '#ffe566' : '#ff7b24';
-      ctx.fillRect(sx + 6 + i * 7, sy + 3 + sqY + runBob, 5, 6);
+      ctx.fillRect(finX, finY + 2, 5, 4);
+      ctx.fillRect(finX + 1, finY, 3, 2);
+      ctx.fillStyle = '#fff4a9';
+      ctx.fillRect(finX + 1, finY, 1, 3);
+      ctx.fillStyle = '#e44835';
+      ctx.fillRect(finX + 4, finY + 4, 1, 2);
     }
     if (exposed) {
       const cx = sx + (f > 0 ? 14 : 25);
@@ -710,6 +828,16 @@ export function drawCustomBiomeBoss(
     ctx.fillRect(f > 0 ? headX + 7 : headX + 3, sy + 11 + sqY + runBob, 3, 3);
     ctx.fillStyle = '#ffe566';
     ctx.fillRect(f > 0 ? headX + 9 : headX + 1, sy + 17 + sqY + runBob, 3, 2);
+    if (!flash) {
+      const eyeX = f > 0 ? headX + 7 : headX + 3;
+      const headY = sy + sqY + runBob;
+      ctx.fillStyle = '#f56b46';
+      ctx.fillRect(eyeX - 1, headY + 10, 5, 1);
+      ctx.fillStyle = '#792c38';
+      ctx.fillRect(eyeX + 1, headY + 12, 1, 2);
+      ctx.fillStyle = '#ffc672';
+      ctx.fillRect(f > 0 ? headX + 10 : headX + 1, headY + 16, 2, 1);
+    }
     return true;
   }
 

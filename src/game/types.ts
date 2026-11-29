@@ -50,8 +50,7 @@ export type GameMode =
   | 'paused'
   | 'stage_clear'
   | 'victory'
-  | 'gameover'
-  | 'editor';
+  | 'gameover';
 
 export type WeaponKind =
   | 'sword'
@@ -99,23 +98,6 @@ export type BlessingId =
   | 'shield_dash'
   | 'mushroom_feast';
 
-export interface CustomLevelData {
-  name: string;
-  biome: BiomeId;
-  widthTiles: number;
-  heightTiles: number;
-  tiles: number[][];
-  spawnTile: Vec2;
-  goalTile: Vec2;
-  checkpoints: Vec2[];
-  pipes: Array<{ tx1: number; ty1: number; tx2: number; ty2: number }>;
-  spikePipes: Array<{ tx: number; ty: number }>;
-  chests: Array<{ tx: number; ty: number; reward: 'totem' | 'bundle' }>;
-  weaponPedestals: Array<{ tx: number; ty: number; weapon: WeaponKind }>;
-  mushrooms: Array<{ tx: number; ty: number; kind: MushroomKind }>;
-  enemies: Array<{ tx: number; ty: number; kind: EnemyKind }>;
-}
-
 export type AchievementId =
   | 'first_clue'
   | 'all_clues'
@@ -161,7 +143,6 @@ export interface SaveData {
   jukeboxTrack: BgmTrackId;
   unlockedAchievements: AchievementId[];
   stats: SaveStats;
-  customLevels: Array<CustomLevelData | null>;
 }
 
 export interface HomesteadStation {
@@ -853,8 +834,6 @@ export interface GameState {
   bossRushWave: number; // 0..5 (6 bosses!)
   bossRushTimer: number;
   bossRushTookDamage: boolean;
-  isCustomLevelTest: boolean;
-  activeCustomLevel: CustomLevelData | null;
   homesteadModal: HomesteadModalKind;
   homesteadStations: HomesteadStation[];
   blessingChoices: BlessingId[]; // Non-empty pauses combat & displays 3-choose-1 Roguelike Blessing modal!

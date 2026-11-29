@@ -9,17 +9,10 @@ import {
   enterHomestead,
   extractProgress,
   startBossRush,
-  startCustomLevel,
   startNewGame,
   stepGame,
 } from '../src/game/gameEngine';
 import { handleHomesteadButton } from '../src/game/homestead';
-import {
-  createEditorState,
-  decodeLevelShareCode,
-  encodeLevelShareCode,
-  paintAtTile,
-} from '../src/game/levelEditor';
 import { ALL_LEVELS } from '../src/game/levels';
 import { createDefaultSaveData } from '../src/game/saveSystem';
 import { ALL_CLUE_IDS } from '../src/game/story';
@@ -659,6 +652,53 @@ describe('《蛋蛋闯关记》v5.0 终极完全版全面测试', () => {
     }
   });
 
+  it('最终战反复召唤、击败小怪和补充、拾取蘑菇时，实体数量保持稳定', () => {
+    const state = startNewGame(5, false);
+    const boss = state.enemies.find((enemy) => enemy.kind === 'boss_slime')!;
+    const normalEnemy = state.enemies[0];
+    const normalMushroom = state.mushrooms[0];
+    const redSupply = state.mushrooms.find((item) => item.encounterBossId === boss.id && item.kind === 'red')!;
+    normalEnemy.alive = false;
+    normalMushroom.collected = true;
+    state.bossTriggered = true;
+    state.sealUnlocked = true;
+    state.checkpoints.at(-1)!.lit = true;
+    state.player.invulnTimer = 30;
+    state.cat.assistCooldown = 30;
+    boss.phase = 2;
+    const enemyCount = state.enemies.length;
+    const mushroomCountAfterPickup = state.mushrooms.length - 1;
+
+    for (let cycle = 0; cycle < 12; cycle++) {
+      if (cycle > 0) state.bossMushroomRespawnTimer = 0;
+      Object.assign(state.player, { x: redSupply.x, y: redSupply.y, vy: 0, hp: state.player.maxHp - 1 });
+      const floorY = 16 * TILE_SIZE;
+      Object.assign(boss, {
+        x: 211 * TILE_SIZE,
+        y: floorY - boss.h - 1,
+        vy: 120,
+        state: 'jump',
+        onGround: false,
+        stateTimer: 1,
+        finalAttack: { kind: 'slam', landing: { x: 211 * TILE_SIZE + boss.w / 2, y: floorY } },
+      });
+      const events = stepFrames(state, 1);
+      expect(events.bossSlam).toBe(true);
+      expect(events.eatMushroom, `supply cycle ${cycle + 1}`).toBe(true);
+      const helper = state.enemies.find((enemy) => enemy.encounterBossId === boss.id)!;
+      expect(helper.alive).toBe(true);
+      expect(state.enemies).toHaveLength(enemyCount + 1);
+      expect(damageEnemy(state, helper, helper.hp, 1, null, {})).toBe(true);
+      stepFrames(state, 5);
+      expect(state.enemies).toHaveLength(enemyCount);
+      expect(state.mushrooms).toHaveLength(mushroomCountAfterPickup);
+    }
+    expect(state.enemies).toContain(boss);
+    expect(state.enemies).toContain(normalEnemy);
+    expect(state.mushrooms).toContain(normalMushroom);
+    expect(state.mushrooms.filter((item) => item.encounterBossId === boss.id)).toHaveLength(2);
+  });
+
   it('炎蜥锁定冲锋方向，从上方下劈收招中的背甲能暴击并弹起', () => {
     const state = startNewGame(4, false);
     const boss = state.enemies.find((enemy) => enemy.kind === 'boss_lava_lizard')!;
@@ -901,36 +941,5 @@ describe('《蛋蛋闯关记》v5.0 终极完全版全面测试', () => {
     expect(rush.saveData.stats.bossRushBestTime).not.toBeNull();
     expect(rush.saveData.xiaoJingRescued).toBe(false);
     expect(rush.dialogueQueue).toHaveLength(0);
-  });
-
-  it('v5.0 创意工坊像素关卡编辑器：画笔绘制、管道配对、分享码无损编解码与一键试玩', () => {
-    const ed = createEditorState();
-    ed.brush = 'brick';
-    paintAtTile(ed, 10, 12);
-    expect(ed.data.tiles[12][10]).toBe(TileType.Brick);
-
-    // Place a paired Mario warp pipe
-    ed.brush = 'pipe';
-    const prevPipes = ed.data.pipes.length;
-    paintAtTile(ed, 15, 15);
-    expect(ed.pendingPipeStart).not.toBeNull();
-    paintAtTile(ed, 20, 8);
-    expect(ed.pendingPipeStart).toBeNull();
-    expect(ed.data.pipes.length).toBe(prevPipes + 1);
-
-    // Lossless share-code roundtrip!
-    const code = encodeLevelShareCode(ed.data);
-    expect(code.startsWith('DDLV5:')).toBe(true);
-    const decoded = decodeLevelShareCode(code);
-    expect(decoded).not.toBeNull();
-    expect(decoded!.tiles[12][10]).toBe(TileType.Brick);
-    expect(decoded!.pipes.length).toBe(ed.data.pipes.length);
-
-    // One-click playtest compiles into playable GameState!
-    const testRun = startCustomLevel(decoded!);
-    expect(testRun.isCustomLevelTest).toBe(true);
-    expect(testRun.mode).toBe('playing');
-    expect(testRun.tiles[12][10]).toBe(TileType.Brick);
-    expect(testRun.pipes.length).toBeGreaterThanOrEqual(2);
   });
 });

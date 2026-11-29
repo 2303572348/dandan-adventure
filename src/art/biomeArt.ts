@@ -25,6 +25,37 @@ function sceneryLayer(width: number): CanvasRenderingContext2D {
   return canvas.getContext('2d')!;
 }
 
+const BAYER_4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+
+function pixelOval(
+  ctx: CanvasRenderingContext2D, x: number, y: number, rx: number, ry: number, color: string
+): void {
+  ctx.fillStyle = color;
+  for (let row = -ry; row <= ry; row++) {
+    const span = Math.floor(rx * Math.sqrt(1 - (row / ry) ** 2));
+    ctx.fillRect(x - span, y + row, 2 * span + 1, 1);
+  }
+}
+
+function crystalFacet(
+  ctx: CanvasRenderingContext2D, x: number, base: number, width: number, height: number,
+  dark: string, mid: string, light: string, direction = 1
+): void {
+  const shoulder = Math.max(2, Math.floor(height * 0.3));
+  for (let row = 0; row < height; row++) {
+    const taper = Math.floor(Math.min(1, row / shoulder) * (width - 1));
+    const left = x - (taper >> 1);
+    const y = base - (height - 1 - row) * direction;
+    ctx.fillStyle = dark;
+    ctx.fillRect(left, y, taper + 1, 1);
+    if (taper < 2) continue;
+    ctx.fillStyle = mid;
+    ctx.fillRect(left + 1, y, taper - 1, 1);
+    ctx.fillStyle = light;
+    ctx.fillRect(left + 1, y, 1, 1);
+  }
+}
+
 function bakeScenery(biome: BiomeId, p: BiomePalette): Scenery {
   const sky = sceneryLayer(VIEW_W);
   const far = sceneryLayer(SCENERY_WIDTH);
@@ -42,6 +73,17 @@ function bakeScenery(biome: BiomeId, p: BiomePalette): Scenery {
   sky.fillStyle = skyColor;
   sky.fillRect(0, 0, VIEW_W, VIEW_H);
 
+  // Warm haze breaks into a regular ordered pattern above the skyline.
+  sky.fillStyle = p.skyBottom;
+  sky.globalAlpha = 0.17;
+  for (let y = 94; y < 160; y++) {
+    const coverage = Math.round(12 * (1 - Math.abs(y - 137) / 44));
+    for (let x = 0; x < VIEW_W; x++) {
+      if (BAYER_4[(y & 3) * 4 + (x & 3)] < coverage) sky.fillRect(x, y, 1, 1);
+    }
+  }
+  sky.globalAlpha = 1;
+
   const glow = sky.createRadialGradient(sunX, sunY, sunR * 0.6, sunX, sunY, sunR * 4.6);
   glow.addColorStop(0, p.sunHalo);
   glow.addColorStop(1, 'transparent');
@@ -50,6 +92,16 @@ function bakeScenery(biome: BiomeId, p: BiomePalette): Scenery {
 
   if (biome !== 'mine') {
     const moon = biome === 'forest';
+    const reach = sunR + 9;
+    sky.fillStyle = p.sunHalo;
+    for (let dy = -reach; dy <= reach; dy++) {
+      for (let dx = -reach; dx <= reach; dx++) {
+        const radius = Math.hypot(dx, dy);
+        if (radius <= sunR || radius > reach) continue;
+        const coverage = Math.floor((reach - radius) * 0.8);
+        if (BAYER_4[(dy & 3) * 4 + (dx & 3)] < coverage) sky.fillRect(sunX + dx, sunY + dy, 1, 1);
+      }
+    }
     for (let dy = -sunR; dy <= sunR; dy++) {
       const span = Math.floor(Math.sqrt(sunR ** 2 - dy ** 2));
       const cutY = dy + 4;
@@ -58,8 +110,16 @@ function bakeScenery(biome: BiomeId, p: BiomePalette): Scenery {
         : span + 1;
       const width = Math.min(2 * span + 1, span + cut);
       if (width <= 0) continue;
-      sky.fillStyle = dy > sunR / 2 && !moon ? p.skyBottom : p.sunColor;
+      sky.fillStyle = p.sunColor;
       sky.fillRect(sunX - span, sunY + dy, width, 1);
+      if (dy > sunR / 2 && !moon) {
+        sky.fillStyle = p.skyBottom;
+        for (let dx = 0; dx < width; dx++) {
+          if (BAYER_4[(dy & 3) * 4 + (dx & 3)] < 2 * (dy - sunR / 2)) {
+            sky.fillRect(sunX - span + dx, sunY + dy, 1, 1);
+          }
+        }
+      }
     }
   }
 
@@ -71,6 +131,10 @@ function bakeScenery(biome: BiomeId, p: BiomePalette): Scenery {
       const island = Math.max(0, ridge - 10);
       far.fillStyle = p.farHill;
       far.fillRect(x, horizonY - Math.round(island), 2, Math.round(island));
+      if (island > 4) {
+        far.fillStyle = p.farHillShade;
+        far.fillRect(x + 1, horizonY - Math.round(island) + 3, 1, Math.round(island) - 3);
+      }
       continue;
     }
 
@@ -80,8 +144,14 @@ function bakeScenery(biome: BiomeId, p: BiomePalette): Scenery {
     far.fillStyle = p.farHillShade;
     far.fillRect(x, y + 12 + Math.round(Math.sin(u * 9) * 4), 2, VIEW_H - y);
     if (biome === 'farm' || biome === 'ruins') {
-      far.fillStyle = biome === 'farm' ? '#d5e5ec' : '#df9c82';
-      far.fillRect(x, y, 2, Math.max(0, Math.min(5, 117 - y)));
+      const cap = Math.max(0, Math.min(13, 120 - y + Math.round(Math.sin(u * 17) * 3)));
+      if (cap > 0) {
+        far.fillStyle = biome === 'farm' ? '#a7bdd8' : '#a77c8d';
+        far.fillRect(x, y, 2, cap);
+        far.fillStyle = biome === 'farm' ? '#e2e3e5' : '#dfa191';
+        far.fillRect(x, y, 1, Math.max(1, cap - 3));
+        if ((x & 6) === 2) far.fillRect(x + 1, y + cap, 1, 2);
+      }
     }
 
     if (biome === 'ruins') continue;
@@ -101,6 +171,17 @@ function bakeScenery(biome: BiomeId, p: BiomePalette): Scenery {
   }
 
   if (biome === 'dock') {
+    for (const [x, y] of [[54, 121], [478, 127]]) {
+      far.fillStyle = p.farHillShade;
+      far.fillRect(x, y - 9, 5, 26);
+      far.fillRect(x - 2, y - 13, 9, 5);
+      far.fillRect(x, y - 16, 5, 3);
+      far.fillStyle = p.cloudLight;
+      far.fillRect(x + 1, y - 12, 3, 2);
+      far.fillRect(x + 1, y - 5, 1, 16);
+      far.fillStyle = p.farHill;
+      far.fillRect(x - 8, y + 14, 22, 11);
+    }
     const sea = far.createLinearGradient(0, horizonY, 0, VIEW_H);
     sea.addColorStop(0, '#61bfca');
     sea.addColorStop(0.28, '#368fb2');
@@ -119,15 +200,18 @@ function bakeScenery(biome: BiomeId, p: BiomePalette): Scenery {
 
   if (biome === 'ruins') {
     for (let x = 0; x < SCENERY_WIDTH; x += 48) {
+      const broken = x % 144 === 48;
+      const top = broken ? 144 : 128 - (x % 96 ? 0 : 4);
       mid.fillStyle = p.midHillShade;
-      mid.fillRect(x + 1, 136, 9, VIEW_H - 136);
-      mid.fillRect(x, 128, 48, 8);
-      mid.fillRect(x + 10, 136, 5, 9);
-      mid.fillRect(x + 43, 136, 5, 9);
+      mid.fillRect(x + 1, top + 8, 9, VIEW_H - top);
+      mid.fillRect(x, top, broken ? 19 : 48, 8);
+      mid.fillRect(x + 10, top + 8, 5, 9);
+      if (!broken) mid.fillRect(x + 43, top + 8, 5, 9);
       mid.fillStyle = p.midHill;
-      mid.fillRect(x, 128, 48, 2);
-      mid.fillRect(x + 2, 143, 2, VIEW_H - 143);
-      mid.fillRect(x + 14, 133, 24, 1);
+      mid.fillRect(x, top, broken ? 17 : 48, 2);
+      mid.fillRect(x + 2, top + 15, 2, VIEW_H - top - 15);
+      for (let row = top + 12; row < VIEW_H; row += 11) mid.fillRect(x + 3, row, 6, 1);
+      if (!broken) mid.fillRect(x + 14, top + 5, 24, 1);
     }
   }
 
@@ -137,6 +221,17 @@ function bakeScenery(biome: BiomeId, p: BiomePalette): Scenery {
     const base = 204 + hash % 13;
     const h = 24 + hash % 36;
     if (biome === 'forest') {
+      if (i % 3 === 1) {
+        const cap = base - h + 7;
+        mid.fillStyle = p.farHillShade;
+        mid.fillRect(x + 8, cap, 6, h + 10);
+        pixelOval(mid, x + 11, cap, 20, 7, p.farHillShade);
+        pixelOval(mid, x + 10, cap - 2, 16, 5, p.farHill);
+        mid.fillStyle = p.skyBottom;
+        mid.fillRect(x + 1, cap - 4, 2, 1);
+        mid.fillRect(x + 14, cap - 5, 3, 1);
+        mid.fillRect(x + 21, cap, 2, 1);
+      }
       near.fillStyle = p.nearTree;
       near.fillRect(x - 2, base - h, 4, h + 14);
       for (let row = 0; row < h; row += 4) {
@@ -151,14 +246,21 @@ function bakeScenery(biome: BiomeId, p: BiomePalette): Scenery {
       const w = 8 + hash % 10;
       near.fillStyle = p.nearTree;
       near.fillRect(x - 3, y + 4, w + 3, VIEW_H - y);
-      near.fillRect(x, y, w - 3, 7);
+      near.fillRect(x + 1, y, w - 5, 7);
+      near.fillRect(x - 1, y + 2, w - 1, 3);
       near.fillStyle = p.nearTreeHighlight;
       near.fillRect(x, y + 5, 2, h - 6);
       near.fillRect(x + 3, y + 2, w - 7, 2);
+      for (let seam = 8; seam < h; seam += 12) {
+        const dx = hash % 3 + 2;
+        near.fillRect(x + dx, y + seam, 2 + seam % 3, 1);
+        if (biome !== 'ruins') near.fillRect(x + dx + 2, y + seam + 1, 1, 3);
+      }
       if (biome === 'mine' && i % 3 === 1) {
-        near.fillStyle = '#5888a6';
-        near.fillRect(x + 4, base - 13, 3, 8);
-        near.fillRect(x + 7, base - 9, 2, 6);
+        crystalFacet(near, x + 6, base - 3, 6, 12, '#404968', '#587b99', '#89b9bc');
+        crystalFacet(near, x + 10, base - 3, 4, 8, '#404968', '#746991', '#a48ba5');
+        crystalFacet(far, x + 3, 19, 9, 20 + hash % 17, p.farHillShade, p.farHill, p.cloudLight, -1);
+        crystalFacet(far, x + 12, 15, 6, 15 + hash % 9, p.farHillShade, p.farHill, p.cloudLight, -1);
       }
     } else if (biome === 'farm') {
       near.fillStyle = p.nearTree;
@@ -230,11 +332,25 @@ export function drawBiomeBackground(
       const w = 48 + i % 3 * 12;
       ctx.globalAlpha = biome === 'volcano' ? 0.48 : 0.71;
       ctx.fillStyle = p.cloudShadow;
-      ctx.fillRect(x + 4, y + 4, w - 8, 5);
+      ctx.fillRect(x + 2, y + 4, w - 4, 3);
+      ctx.fillRect(x + 7, y + 7, w - 14, 2);
+      ctx.fillRect(x + 14, y + 9, w - 32, 1);
       ctx.fillStyle = p.cloudLight;
-      ctx.fillRect(x, y + 2, w, 3);
-      ctx.fillRect(x + 8, y - 1, w - 16, 4);
-      ctx.fillRect(x + 15, y - 4, w - 34, 4);
+      ctx.fillRect(x, y + 2, w, 2);
+      ctx.fillRect(x + 3, y, w - 6, 3);
+      ctx.fillRect(x + 9, y - 4, 14, 5);
+      ctx.fillRect(x + 13, y - 6, 7, 2);
+      ctx.fillRect(x + 24, y - 2, w - 37, 4);
+      ctx.fillRect(x + 30, y - 5, w - 47, 4);
+      ctx.fillRect(x + 34, y - 7, Math.max(2, w - 55), 2);
+      ctx.fillRect(x + 6, y + 4, 10, 1);
+      ctx.fillRect(x + 21, y + 4, 4, 2);
+      ctx.fillRect(x + w - 15, y + 4, 8, 1);
+      ctx.fillRect(x - 4, y + 4, 2, 1);
+      ctx.fillRect(x + w + 2, y + 3, 2, 1);
+      ctx.fillStyle = p.sunColor;
+      ctx.fillRect(x + 14, y - 6, 5, 1);
+      ctx.fillRect(x + 34, y - 7, Math.max(2, w - 57), 1);
     }
     ctx.globalAlpha = 1;
   }
@@ -251,10 +367,14 @@ export function drawBiomeBackground(
       const x = Math.round(wrap(i * 155 + t * 5 - camX * 0.18, VIEW_W + 40)) - 20;
       const y = 151 + Math.round(Math.sin(t * 2 + i) * 2);
       ctx.fillStyle = '#72574f';
-      ctx.fillRect(x, y, 12, 2);
+      ctx.fillRect(x, y, 15, 1);
+      ctx.fillRect(x + 2, y + 1, 11, 1);
+      ctx.fillRect(x + 6, y - 10, 1, 10);
       ctx.fillStyle = '#fff5d8';
-      ctx.fillRect(x + 5, y - 8, 2, 8);
-      ctx.fillRect(x + 7, y - 6, 3, 5);
+      for (let row = 0; row < 8; row++) ctx.fillRect(x + 5 - (row >> 1), y - 9 + row, 1 + (row >> 1), 1);
+      ctx.fillStyle = '#b5d8d5';
+      for (let row = 0; row < 6; row++) ctx.fillRect(x + 7, y - 7 + row, 1 + (row >> 1), 1);
+      ctx.fillRect(x + 1, y + 3, 10, 1);
     }
     for (let i = 0; i < 4; i++) {
       const x = Math.round(wrap(i * 118 + t * 17 - camX * 0.22, VIEW_W + 30)) - 15;
@@ -268,26 +388,58 @@ export function drawBiomeBackground(
   } else if (biome === 'volcano') {
     for (let i = 0; i < 3; i++) {
       const x = Math.round(wrap(i * 167 + 50 - camX * 0.14, VIEW_W + 30)) - 15;
-      ctx.fillStyle = '#a84430';
-      ctx.fillRect(x, 129, 11, VIEW_H - 129);
-      ctx.fillStyle = '#e57941';
-      ctx.fillRect(x + 2, 130, 5, VIEW_H - 130);
-      ctx.fillStyle = '#ffbd62';
-      const streak = Math.floor((t * 43 + i * 37) % 88);
-      ctx.fillRect(x + 4, 132 + streak, 2, 11);
+      const sourceY = 128 + i * 6;
+      for (let row = sourceY; row < VIEW_H; row += 4) {
+        const bend = Math.round(Math.sin((row - sourceY) * 0.08 + i) * 4);
+        const width = 3 + Math.floor((row - sourceY) / 13);
+        ctx.fillStyle = '#a84449';
+        ctx.fillRect(x + bend, row, width + 4, 4);
+        ctx.fillStyle = '#e57941';
+        ctx.fillRect(x + bend + 2, row, width, 4);
+        if (wrap(row - t * 43 - i * 7, 32) < 12) {
+          ctx.fillStyle = '#ffbd62';
+          ctx.fillRect(x + bend + 3, row, 2, 4);
+        }
+      }
+      const alpha = ctx.globalAlpha;
+      for (let puff = 0; puff < 4; puff++) {
+        const age = wrap(t * 0.33 + puff / 4 + i * 0.2, 1);
+        const px = x + 2 + Math.round(age * age * 28);
+        const py = sourceY - 5 - Math.round(age * 55);
+        const radius = 3 + Math.floor(age * 6);
+        ctx.globalAlpha = alpha * (1 - age) * 0.52;
+        pixelOval(ctx, px, py, radius, 2 + (radius >> 1), p.cloudShadow);
+        pixelOval(ctx, px - 1, py - 1, radius - 1, 2 + (radius >> 2), p.cloudLight);
+      }
+      ctx.globalAlpha = alpha;
     }
   }
 
   drawSceneryStrip(ctx, mid, camX * 0.3, -Math.round(camY * 0.045));
-  ctx.fillStyle = p.godRayColor;
+  const rays = ctx.createLinearGradient(0, 0, 0, 200);
+  rays.addColorStop(0, 'transparent');
+  rays.addColorStop(0.25, p.godRayColor);
+  rays.addColorStop(0.65, p.godRayColor);
+  rays.addColorStop(1, 'transparent');
+  ctx.fillStyle = rays;
   for (let i = 0; i < 4; i++) {
     const x = Math.round(wrap(75 + i * 141 + t * 2 - camX * 0.05, VIEW_W + 130)) - 25;
     const y = biome === 'mine' ? 15 : 0;
+    ctx.save();
+    ctx.globalAlpha *= 0.55;
     ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + 9 + (i % 2) * 7, y);
-    ctx.lineTo(x - 55, 186);
-    ctx.lineTo(x - 84 - (i % 2) * 9, 200);
+    ctx.moveTo(x - 3, y);
+    ctx.lineTo(x + 12 + (i % 2) * 7, y);
+    ctx.lineTo(x - 49, 200);
+    ctx.lineTo(x - 93 - (i % 2) * 9, 200);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    ctx.beginPath();
+    ctx.moveTo(x + 2, y);
+    ctx.lineTo(x + 8 + (i % 2) * 7, y);
+    ctx.lineTo(x - 57, 200);
+    ctx.lineTo(x - 82 - (i % 2) * 9, 200);
     ctx.closePath();
     ctx.fill();
   }
@@ -296,11 +448,28 @@ export function drawBiomeBackground(
 
 const TERRAIN_VARIANTS = 12;
 const terrainCache = new WeakMap<BiomePalette, HTMLCanvasElement>();
+const waterCache = new WeakMap<BiomePalette, HTMLCanvasElement>();
+
+const TOP_EDGE = 1;
+const RIGHT_EDGE = 2;
+const BOTTOM_EDGE = 4;
+const LEFT_EDGE = 8;
+const TERRAIN_CORNERS = [
+  { diagonal: 'tl', edges: TOP_EDGE | LEFT_EDGE, x: 0, y: 0, dx: 1, dy: 1 },
+  { diagonal: 'tr', edges: TOP_EDGE | RIGHT_EDGE, x: 15, y: 0, dx: -1, dy: 1 },
+  { diagonal: 'bl', edges: BOTTOM_EDGE | LEFT_EDGE, x: 0, y: 15, dx: 1, dy: -1 },
+  { diagonal: 'br', edges: BOTTOM_EDGE | RIGHT_EDGE, x: 15, y: 15, dx: -1, dy: -1 },
+] as const;
+
+function pixelNoise(x: number, y: number, seed: number): number {
+  const mixed = Math.imul(x + 1, 374761393) ^ Math.imul(y + 1, 668265263) ^ Math.imul(seed + 1, 1274126177);
+  return (Math.imul(mixed ^ (mixed >>> 13), 1274126177) >>> 0) / 0x100000000;
+}
 
 function bakeTerrain(p: BiomePalette): HTMLCanvasElement {
   const atlas = document.createElement('canvas');
   atlas.width = TERRAIN_VARIANTS * TILE_SIZE;
-  atlas.height = 3 * TILE_SIZE;
+  atlas.height = 16 * 3 * TILE_SIZE;
   const ctx = atlas.getContext('2d')!;
   for (let i = 0; i < TERRAIN_VARIANTS; i++) {
     const x = i * TILE_SIZE;
@@ -308,24 +477,51 @@ function bakeTerrain(p: BiomePalette): HTMLCanvasElement {
       const y = depth * TILE_SIZE;
       ctx.fillStyle = depth ? p.dirtDark : p.dirtMid;
       ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
-      ctx.fillStyle = depth ? p.dirtMid : p.dirtLight;
-      ctx.fillRect(x + (i * 3) % 8, y + 2 + i % 5, 5, 2);
-      ctx.fillRect(x + 8 + i % 3, y + 10 + i % 4, 3, 1);
-      ctx.fillStyle = depth ? p.dirtOutline : p.dirtDark;
-      ctx.fillRect(x + 2 + i % 4, y + 11, 4 + i % 3, 2);
-      ctx.fillRect(x + 11, y + i % 6 + 3, 2, 1);
+      const light = depth ? p.dirtMid : p.dirtLight;
+      const dark = depth ? p.dirtOutline : p.dirtDark;
+      ctx.globalAlpha = 0.57;
+      for (let py = 0; py < 16; py++) {
+        for (let px = 0; px < 16; px++) {
+          const grain = pixelNoise(px, py, i);
+          const ridge = (px + py * 3 + i) % 8;
+          if (grain < 0.09 || (ridge === 0 && grain < 0.63)) {
+            ctx.fillStyle = light;
+          } else if (grain > 0.94 || (ridge === 1 && grain > 0.58)) {
+            ctx.fillStyle = dark;
+          } else continue;
+          ctx.fillRect(x + px, y + py, 1, 1);
+        }
+      }
+      ctx.globalAlpha = 1;
 
-      if (i % 3 === 0) {
-        const px = x + 6 + i % 5;
-        ctx.fillStyle = p.dirtOutline;
-        ctx.fillRect(px - 1, y + 8, 5, 2);
+      for (let j = 0; j < 3; j++) {
+        const px = x + 2 + ((i * 5 + j * 7) % 11);
+        const py = y + 3 + ((i * 3 + j * 5) % 10);
+        ctx.fillStyle = dark;
+        ctx.fillRect(px - 1, py, 4, 2);
+        ctx.fillStyle = light;
+        ctx.fillRect(px, py - 1, 2, 2);
+        if (j === 0 && i % 3 !== 2) {
+          ctx.fillStyle = p.pebble;
+          ctx.fillRect(px, py - 1, 1, 1);
+        }
+      }
+
+      if (i % 4 === 1) {
+        drawPixelLine(ctx, x + 3, y + 12, x + 10, y + 6, dark);
+        drawPixelLine(ctx, x + 6, y + 11, x + 13, y + 6, light);
         ctx.fillStyle = p.pebble;
-        ctx.fillRect(px, y + 7, 3, 1);
-      } else if (i % 3 === 1) {
-        ctx.fillStyle = p.dirtOutline;
-        ctx.fillRect(x + 7, y + 7, 3, 1);
-        ctx.fillRect(x + 9, y + 8, 1, 2);
-        ctx.fillRect(x + 10, y + 9, 3, 1);
+        ctx.fillRect(x + 9, y + 9, 2, 1);
+        ctx.fillRect(x + 12, y + 7, 1, 1);
+      } else if (i % 6 === 2) {
+        // Small ribbed shell impression.
+        ctx.fillStyle = dark;
+        ctx.fillRect(x + 5, y + 7, 6, 4);
+        ctx.fillStyle = light;
+        ctx.fillRect(x + 6, y + 6, 4, 1);
+        ctx.fillRect(x + 5, y + 7, 1, 3);
+        ctx.fillRect(x + 10, y + 7, 1, 3);
+        ctx.fillRect(x + 7, y + 8, 2, 2);
       }
     }
 
@@ -336,17 +532,56 @@ function bakeTerrain(p: BiomePalette): HTMLCanvasElement {
       const by = y + 1 + row * 8;
       const seam = 5 + (i * 3 + row * 5) % 6;
       ctx.fillStyle = p.brickMid;
-      ctx.fillRect(x + 1, by, seam - 1, 6);
-      ctx.fillRect(x + seam + 1, by, 15 - seam, 6);
+      ctx.fillRect(x, by, seam, 7);
+      ctx.fillRect(x + seam + 1, by, 15 - seam, 7);
       ctx.fillStyle = p.brickLight;
-      ctx.fillRect(x + 1, by, seam - 2, 1);
-      ctx.fillRect(x + seam + 1, by, 14 - seam, 1);
-      ctx.fillRect(x + 2 + i % 2, by + 3, 2, 1);
+      ctx.fillRect(x, by, seam, 1);
+      ctx.fillRect(x + seam + 1, by, 15 - seam, 1);
+      ctx.fillRect(x + seam + 1, by + 1, 1, 3);
+      ctx.globalAlpha = 0.50;
+      for (let py = 2; py <= 6; py++) {
+        for (let px = 0; px < 16; px++) {
+          if (px === seam) continue;
+          const fleck = pixelNoise(px, py + row * 8, i);
+          if (fleck > 0.12 && fleck < 0.87) continue;
+          ctx.fillStyle = fleck < 0.12 ? p.brickLight : p.brickDark;
+          ctx.fillRect(x + px, by + py, 1, 1);
+        }
+      }
+      ctx.globalAlpha = 1;
     }
     if (i % 3 === 1) {
       ctx.fillStyle = p.brickDark;
       ctx.fillRect(x + 10, y + 10, 3, 1);
       ctx.fillRect(x + 12, y + 11, 1, 3);
+    }
+  }
+
+  const rowHeight = TILE_SIZE * 3;
+  for (let mask = 1; mask < 16; mask++) {
+    ctx.drawImage(atlas, 0, 0, atlas.width, rowHeight, 0, mask * rowHeight, atlas.width, rowHeight);
+    for (let row = 0; row < 3; row++) {
+      const y = mask * rowHeight + row * TILE_SIZE;
+      const outline = row === 2 ? p.brickDark : p.dirtOutline;
+      const light = row === 2 ? p.brickLight : row === 1 ? p.dirtMid : p.dirtLight;
+      for (let i = 0; i < TERRAIN_VARIANTS; i++) {
+        const x = i * TILE_SIZE;
+        ctx.fillStyle = light;
+        if (mask & TOP_EDGE) ctx.fillRect(x + 1, y + 1, 14, 1);
+        if (mask & LEFT_EDGE) ctx.fillRect(x + 1, y + 2, 1, 12);
+        if (mask & RIGHT_EDGE) ctx.fillRect(x + 14, y + 2, 1, 12);
+        if (mask & BOTTOM_EDGE) ctx.fillRect(x + 1, y + 14, 14, 1);
+        ctx.fillStyle = outline;
+        if (mask & TOP_EDGE) ctx.fillRect(x, y, 16, 1);
+        if (mask & LEFT_EDGE) ctx.fillRect(x, y, 1, 16);
+        if (mask & RIGHT_EDGE) ctx.fillRect(x + 15, y, 1, 16);
+        if (mask & BOTTOM_EDGE) ctx.fillRect(x, y + 15, 16, 1);
+        for (const corner of TERRAIN_CORNERS) {
+          if ((mask & corner.edges) !== corner.edges) continue;
+          ctx.clearRect(x + corner.x, y + corner.y, 1, 1);
+          ctx.fillRect(x + corner.x + corner.dx, y + corner.y + corner.dy, 1, 1);
+        }
+      }
     }
   }
   return atlas;
@@ -364,25 +599,43 @@ export function drawTerrainTile(
   top: boolean,
   left: boolean,
   right: boolean,
-  underside: boolean
+  underside: boolean,
+  neighbors?: { tl?: boolean; tr?: boolean; bl?: boolean; br?: boolean; topIsBrick?: boolean }
 ): void {
   let atlas = terrainCache.get(p);
   if (!atlas) {
     atlas = bakeTerrain(p);
     terrainCache.set(p, atlas);
   }
-  const row = tile === TileType.Brick ? 2 : ty >= 18 ? 1 : 0;
-  ctx.drawImage(atlas, hash % TERRAIN_VARIANTS * TILE_SIZE, row * TILE_SIZE, TILE_SIZE, TILE_SIZE,
+  const brick = tile === TileType.Brick;
+  const mask = (top ? TOP_EDGE : 0) | (right ? RIGHT_EDGE : 0)
+    | (underside ? BOTTOM_EDGE : 0) | (left ? LEFT_EDGE : 0);
+  const row = mask * 3 + (brick ? 2 : ty >= 18 ? 1 : 0);
+  ctx.drawImage(atlas, wrap(hash, TERRAIN_VARIANTS) * TILE_SIZE, row * TILE_SIZE, TILE_SIZE, TILE_SIZE,
     x, y, TILE_SIZE, TILE_SIZE);
 
-  if (left || right || underside) {
-    ctx.fillStyle = tile === TileType.Brick ? p.brickDark : p.dirtOutline;
-    if (left) ctx.fillRect(x, y, 1, TILE_SIZE);
-    if (right) ctx.fillRect(x + 15, y, 1, TILE_SIZE);
-    if (underside) ctx.fillRect(x, y + 15, TILE_SIZE, 1);
-    if (left) {
-      ctx.fillStyle = tile === TileType.Brick ? p.brickLight : p.dirtLight;
-      ctx.fillRect(x + 1, y + 5, 1, 9 - hash % 4);
+  if (neighbors) {
+    ctx.fillStyle = brick ? p.brickDark : p.dirtOutline;
+    for (const corner of TERRAIN_CORNERS) {
+      if ((mask & corner.edges) !== 0 || neighbors[corner.diagonal] !== false) continue;
+      const cx = x + corner.x;
+      const cy = y + corner.y;
+      ctx.fillRect(cx, cy, 1, 1);
+      ctx.fillRect(cx + corner.dx, cy, 1, 1);
+      ctx.fillRect(cx, cy + corner.dy, 1, 1);
+    }
+    if (!top && neighbors.topIsBrick !== undefined && brick !== neighbors.topIsBrick) {
+      const inset = left ? 1 : 0;
+      const width = 16 - inset - Number(right);
+      ctx.fillStyle = neighbors.topIsBrick ? p.brickDark : p.dirtDark;
+      ctx.fillRect(x + inset, y, width, 1);
+      for (let i = inset + 1; i < inset + width - 1; i += 3) {
+        const dy = 1 + ((i + hash) & 1);
+        ctx.fillRect(x + i, y + 1, 2, dy);
+        ctx.fillStyle = brick ? p.brickLight : p.dirtLight;
+        ctx.fillRect(x + i, y + 1 + dy, 1, 1);
+        ctx.fillStyle = neighbors.topIsBrick ? p.brickDark : p.dirtDark;
+      }
     }
   }
   if (underside && hash % 5 === 0 && (biome === 'farm' || biome === 'forest' || biome === 'ruins')) {
@@ -397,40 +650,85 @@ export function drawTerrainTile(
 
   const sand = biome === 'dock';
   const snow = biome === 'farm' && ty < 8;
-  const ledge = tile === TileType.Brick;
-  const leftLip = left ? 1 : 0;
-  const rightLip = right ? 1 : 0;
+  const ledge = brick;
+  const leftLip = left ? 2 : 0;
+  const rightLip = right ? 2 : 0;
+  const capX = x + leftLip;
+  const capW = TILE_SIZE - leftLip - rightLip;
   ctx.fillStyle = snow ? '#81acc0' : p.grassShade;
-  ctx.fillRect(x - leftLip, y + 1, TILE_SIZE + leftLip + rightLip, ledge ? 3 : 5);
+  ctx.fillRect(capX, y + 1, capW, ledge ? 3 : 5);
   ctx.fillStyle = snow ? '#c3dee6' : p.grassMid;
-  ctx.fillRect(x - leftLip, y + 1, TILE_SIZE + leftLip + rightLip, ledge ? 2 : 4);
+  ctx.fillRect(capX, y + 1, capW, ledge ? 2 : 4);
   ctx.fillStyle = snow ? '#f6fbf4' : p.grassTop;
-  ctx.fillRect(x, y, TILE_SIZE, 2);
+  ctx.fillRect(capX, y + 1, capW, 1);
   ctx.fillRect(x + 2 + hash % 5, y + 2, 4, 1);
 
-  const featureX = x + 3 + hash % 8;
+  const featureX = x + 3 + wrap(hash, 8);
   ctx.fillStyle = snow ? '#b7d6e3' : p.grassShade;
   ctx.fillRect(featureX, y + (ledge ? 3 : 5), 2 + hash % 3, ledge ? 2 : 2 + hash % 3);
-  if (!ledge) ctx.fillRect(x + 12, y + 5, 2, 1 + (hash >> 2) % 3);
+  if (!ledge) {
+    for (let i = leftLip + 1; i < 15 - rightLip; i += 4) {
+      const drop = 1 + ((i + hash) & 3);
+      ctx.fillStyle = snow ? '#a5c5d8' : p.grassShade;
+      ctx.fillRect(x + i, y + 5, 2, drop);
+      ctx.fillStyle = snow ? '#f6fbf4' : p.grassMid;
+      ctx.fillRect(x + i, y + 4, 1, drop);
+      if (sand || snow || biome === 'mine' || biome === 'volcano') {
+        ctx.fillStyle = p.pebble;
+        ctx.fillRect(x + i + 1, y + 6 + drop, 1, 1);
+      } else {
+        ctx.fillStyle = p.dirtDark;
+        ctx.fillRect(x + i, y + 5 + drop, 1, 2);
+        ctx.fillRect(x + i + 1, y + 7 + drop, 1, 1);
+        ctx.fillStyle = p.dirtLight;
+        ctx.fillRect(x + i + 1, y + 5 + drop, 1, 1);
+      }
+    }
+  }
 
   if (snow || sand || biome === 'mine' || biome === 'volcano') {
     if (hash % 4 === 1) {
       ctx.fillStyle = snow ? '#ffffff' : p.pebble;
       ctx.fillRect(featureX - 1, y, 3, 1);
-      ctx.fillRect(featureX, y - 1, 1, 1);
+      ctx.fillRect(featureX, y - (biome === 'mine' ? 3 : 1), 1, biome === 'mine' ? 3 : 1);
+      if (biome === 'mine') {
+        ctx.fillStyle = p.grassTop;
+        ctx.fillRect(featureX + 1, y - 2, 1, 2);
+      }
     }
   } else if (hash % 4 === 0) {
     ctx.fillStyle = p.grassShade;
-    ctx.fillRect(featureX, y - 3, 1, 4);
+    const sway = Math.round(Math.sin(performance.now() * 0.003 + hash * 0.17));
+    ctx.fillRect(featureX, y - 2, 1, 3);
+    ctx.fillRect(featureX + sway, y - 3, 1, 2);
     ctx.fillStyle = p.grassMid;
     ctx.fillRect(featureX + 1, y - 1, 2, 1);
     if (hash % 12 === 0) {
       ctx.fillStyle = BIOME_ATMOSPHERE[biome].accent;
-      ctx.fillRect(featureX - 1, y - 4, 3, 2);
+      ctx.fillRect(featureX + sway - 1, y - 4, 3, 2);
       ctx.fillStyle = '#fff2bb';
-      ctx.fillRect(featureX, y - 4, 1, 1);
+      ctx.fillRect(featureX + sway, y - 4, 1, 1);
     }
   }
+}
+
+function bakeWater(p: BiomePalette): HTMLCanvasElement {
+  const ctx = sceneryLayer(TILE_SIZE);
+  ctx.canvas.height = 2 * TILE_SIZE;
+  const depth = ctx.createLinearGradient(0, 0, 0, TILE_SIZE);
+  depth.addColorStop(0, p.waterTop);
+  depth.addColorStop(0.28, p.waterMid);
+  depth.addColorStop(1, p.waterDeep);
+  ctx.fillStyle = depth;
+  ctx.fillRect(0, 0, TILE_SIZE, TILE_SIZE);
+  ctx.fillStyle = p.waterDeep;
+  ctx.fillRect(0, TILE_SIZE, TILE_SIZE, TILE_SIZE);
+  ctx.globalAlpha = 0.16;
+  ctx.fillStyle = p.waterMid;
+  for (let y = 2; y < 2 * TILE_SIZE; y += 2) {
+    for (let x = y % 3; x < TILE_SIZE; x += 3) ctx.fillRect(x, y, 1, 1);
+  }
+  return ctx.canvas;
 }
 
 export function drawWaterTile(
@@ -445,41 +743,51 @@ export function drawWaterTile(
   leftBank: boolean,
   rightBank: boolean
 ): void {
-  ctx.fillStyle = p.waterDeep;
-  if (!surface) {
-    ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
-    const ripple = Math.floor(wrap(t * 7 + hash, 11));
-    ctx.globalAlpha = 0.42;
-    ctx.fillStyle = p.waterMid;
-    ctx.fillRect(x + ripple, y + 3 + hash % 8, 5, 1);
-    ctx.globalAlpha = 1;
-    return;
+  let atlas = waterCache.get(p);
+  if (!atlas) {
+    atlas = bakeWater(p);
+    waterCache.set(p, atlas);
+  }
+  const phase = tx * 0.83;
+  const lip = (column: number) => 1 + Math.round(Math.sin(t * 3.4 + phase + column / 19) * 0.9);
+  if (surface) {
+    for (let column = 0; column < TILE_SIZE; column += 2) {
+      const offset = lip(column);
+      const height = TILE_SIZE - offset;
+      ctx.drawImage(atlas, column, 0, 2, height, x + column, y + offset, 2, height);
+    }
+    // Match the deep body color at the join with the tile below.
+    ctx.fillStyle = p.waterDeep;
+    ctx.fillRect(x, y + 15, TILE_SIZE, 1);
+  } else {
+    ctx.drawImage(atlas, 0, TILE_SIZE, TILE_SIZE, TILE_SIZE, x, y, TILE_SIZE, TILE_SIZE);
   }
 
-  const wave = Math.round(Math.sin(t * 3.4 + tx * 0.71));
-  const lip = y + 1 + wave;
-  ctx.fillRect(x, lip, TILE_SIZE, y + TILE_SIZE - lip);
-  ctx.fillStyle = p.waterMid;
-  ctx.fillRect(x, lip + 1, TILE_SIZE, 6);
-  ctx.fillStyle = p.waterTop;
-  ctx.fillRect(x, lip, TILE_SIZE, 1);
-  const glint = Math.floor(wrap(t * 15 + tx * 9, 12));
-  ctx.globalAlpha = 0.46 + Math.sin(t * 4 + tx) * 0.18;
-  ctx.fillRect(x + glint, lip + 3, 5, 1);
-  ctx.fillRect(x + (glint + 6) % 13, lip + 8 + hash % 3, 3, 1);
-  ctx.globalAlpha = 1;
-  if (leftBank || rightBank) {
-    const foam = 3 + Math.round((Math.sin(t * 4 + tx) + 1) * 1.5);
-    ctx.fillStyle = '#e9fff7';
-    if (leftBank) {
-      ctx.fillRect(x, lip + 1, foam, 1);
-      ctx.fillRect(x + 1, lip + 3, 2, 1);
-    }
-    if (rightBank) {
-      ctx.fillRect(x + TILE_SIZE - foam, lip + 1, foam, 1);
-      ctx.fillRect(x + TILE_SIZE - 3, lip + 3, 2, 1);
+  const alpha = ctx.globalAlpha;
+  ctx.fillStyle = surface ? p.waterTop : p.waterMid;
+  for (let band = 0; band < 3; band++) {
+    const width = 2 + (hash + band) % 4;
+    const speed = band % 2 ? -9 : 13;
+    const ripple = Math.floor(wrap(t * speed + hash + band * 7, TILE_SIZE - width + 1));
+    const rippleY = y + 4 + band * 4 + Math.round(Math.sin(t * 2 + phase + band));
+    ctx.globalAlpha = alpha * (surface ? 0.55 : 0.27) * (1 - band * 0.23);
+    ctx.fillRect(x + ripple, rippleY, width, 1);
+    if (surface && band === 0 && Math.sin(t * 5 + hash) > 0.5) {
+      ctx.globalAlpha = alpha * 0.85;
+      ctx.fillRect(x + ripple + 1, rippleY - 1, 1, 1);
     }
   }
+  if (surface && (leftBank || rightBank)) {
+    const foam = 3 + Math.round((Math.sin(t * 4 + phase) + 1) * 1.5);
+    ctx.fillStyle = p.waterTop;
+    for (let i = 0; i < foam; i++) {
+      const stagger = (i + Math.floor(t * 8)) % 3;
+      ctx.globalAlpha = alpha * (1 - i / (foam + 1));
+      if (leftBank) ctx.fillRect(x + i, y + lip(i) + stagger, 1, 1);
+      if (rightBank) ctx.fillRect(x + 15 - i, y + lip(15 - i) + stagger, 1, 1);
+    }
+  }
+  ctx.globalAlpha = alpha;
 }
 
 const PROP_FOOTPRINT: Partial<Record<LevelProp['kind'], number>> = {
@@ -516,9 +824,53 @@ export function drawBiomeVignette(ctx: CanvasRenderingContext2D, biome: BiomeId)
   ctx.drawImage(vignette, 0, 0);
 }
 
+function woodGrain(
+  ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number,
+  light: string, dark: string
+): void {
+  for (let row = 2; row + 1 < height; row += 5) {
+    const offset = 1 + (row * 7) % (width - 5);
+    const span = Math.min(width - offset - 1, 4 + row % 7);
+    ctx.fillStyle = dark;
+    ctx.fillRect(x + offset, y + row + 1, span, 1);
+    ctx.fillStyle = light;
+    ctx.fillRect(x + offset + 1, y + row, span - 1, 1);
+  }
+}
+
+function leafCluster(
+  ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number,
+  dark: string, mid: string, light: string
+): void {
+  ctx.fillStyle = dark;
+  ctx.fillRect(x + 2, y, width - 5, height);
+  ctx.fillRect(x, y + 3, width, height - 5);
+  ctx.fillRect(x + width - 4, y + 1, 3, height - 4);
+  ctx.fillStyle = mid;
+  ctx.fillRect(x + 3, y + 1, width - 7, height - 3);
+  ctx.fillRect(x + 1, y + 3, width - 3, height - 6);
+  ctx.fillStyle = light;
+  ctx.fillRect(x + 4, y + 1, (width - 5) >> 1, 1);
+  ctx.fillRect(x + 2, y + 3, 2, 2);
+  ctx.fillRect(x + width - 6, y + 3, 2, 1);
+}
+
+function carvedStone(
+  ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, seed: number
+): void {
+  for (let row = 5; row < height - 1; row += 8) {
+    const offset = 1 + ((row * 3 + seed) % (width - 3));
+    ctx.fillStyle = '#675467';
+    ctx.fillRect(x + 1, y + row, width - 2, 1);
+    ctx.fillRect(x + offset, y + row - 2, 1, 2);
+    ctx.fillStyle = '#c8ac9b';
+    ctx.fillRect(x + 2, y + row + 1, Math.max(1, offset - 1), 1);
+  }
+}
+
 export function drawBiomeProp(
   ctx: CanvasRenderingContext2D,
-  prop: LevelProp,
+  prop: LevelProp | (Omit<LevelProp, 'kind'> & { kind: 'tree_apple' }),
   camX: number,
   camY: number,
   biome: BiomeId,
@@ -534,6 +886,7 @@ export function drawBiomeProp(
       ctx.fillRect(x + 62, y - 66, 10, 22);
       ctx.fillStyle = '#8f4f3c';
       ctx.fillRect(x + 63, y - 65, 8, 20);
+      carvedStone(ctx, x + 62, y - 65, 10, 19, 3);
       for (let i = 0; i < 3; i++) {
         const phase = (t * 0.7 + i * 0.33) % 1;
         const px = Math.round(x + 66 + Math.sin(phase * 5) * 4);
@@ -548,14 +901,30 @@ export function drawBiomeProp(
       ctx.fillRect(x + 8, y - 38, 70, 38);
       ctx.fillStyle = '#9c5d2c';
       for (let wy = y - 33; wy < y; wy += 5) ctx.fillRect(x + 8, wy, 70, 1);
+      woodGrain(ctx, x + 9, y - 37, 67, 30, '#df9d59', '#ac693c');
       ctx.fillStyle = '#75685f';
       ctx.fillRect(x + 7, y - 6, 72, 6);
+      for (let stone = 0; stone < 10; stone++) {
+        ctx.fillStyle = stone % 3 === 0 ? '#bd9f82' : '#9c8277';
+        ctx.fillRect(x + 8 + stone * 7, y - 5 + stone % 2, 6, 2);
+      }
       for (let r = 0; r < 24; r++) {
         const inset = Math.floor((23 - r) * 1.15);
+        const roofY = y - 62 + r;
         ctx.fillStyle = '#4d201a';
-        ctx.fillRect(x + inset - 2, y - 62 + r, 88 - inset * 2, 1);
-        ctx.fillStyle = r % 4 === 0 ? '#8c372b' : '#b84b39';
-        ctx.fillRect(x + inset, y - 61 + r, Math.max(0, 84 - inset * 2), 1);
+        ctx.fillRect(x + inset - 2, roofY, 88 - inset * 2, 1);
+        ctx.fillStyle = r === 0 ? '#e88355' : r % 4 === 0 ? '#90404c' : '#bf5545';
+        ctx.fillRect(x + inset, roofY, 84 - inset * 2, 1);
+        for (let tx = 5 + (Math.floor(r / 4) % 2) * 4; tx < 82; tx += 9) {
+          if (tx <= inset + 1 || tx >= 82 - inset) continue;
+          if (r % 4 === 0) {
+            ctx.fillStyle = '#dc7650';
+            ctx.fillRect(x + tx - 2, roofY, 3, 1);
+          } else {
+            ctx.fillStyle = r % 4 === 3 ? '#da6649' : '#7e3442';
+            ctx.fillRect(x + tx, roofY, 1, 1);
+          }
+        }
       }
       ctx.fillStyle = '#f0c778';
       ctx.fillRect(x + 2, y - 39, 82, 2);
@@ -567,6 +936,7 @@ export function drawBiomeProp(
       ctx.fillRect(x + 30, y - 12, 2, 2);
       ctx.fillStyle = '#472515';
       ctx.fillRect(x + 46, y - 26, 20, 15);
+      drawPixelGlow(ctx, x + 56, y - 18, 22, 'ember', 0.12 + 0.025 * Math.sin(t * 4));
       ctx.fillStyle = '#ffe58c';
       ctx.fillRect(x + 48, y - 24, 16, 11);
       ctx.fillStyle = '#fff9d6';
@@ -805,6 +1175,7 @@ export function drawBiomeProp(
     }
 
     case 'soup_pot': {
+      drawPixelGlow(ctx, x + 12, y - 8, 18, 'ember', 0.14);
       ctx.fillStyle = '#59393a';
       ctx.fillRect(x + 1, y - 3, 23, 3);
       ctx.fillStyle = '#552c38';
@@ -812,10 +1183,19 @@ export function drawBiomeProp(
       ctx.fillRect(x + 3, y - 11, 18, 9);
       ctx.fillStyle = '#b06353';
       ctx.fillRect(x + 4, y - 11, 16, 7);
+      ctx.fillStyle = '#713b4c';
+      ctx.fillRect(x + 6, y - 5, 12, 2);
+      ctx.fillRect(x + 18, y - 9, 2, 4);
+      ctx.fillStyle = '#e39265';
+      ctx.fillRect(x + 5, y - 9, 2, 4);
+      ctx.fillRect(x + 8, y - 6, 4, 1);
       ctx.fillStyle = '#ffcc85';
       ctx.fillRect(x + 4, y - 14, 16, 3);
       ctx.fillStyle = '#ffe7ab';
       ctx.fillRect(x + 7, y - 13, 8, 1);
+      ctx.fillStyle = '#d6754f';
+      ctx.fillRect(x + 8 + Math.round(Math.sin(t * 3)) * 2, y - 13, 2, 1);
+      ctx.fillRect(x + 15, y - 12, 2, 1);
       drawPixelLine(ctx, x + 14, y - 13, x + 20, y - 20, '#7d4a47', 2);
       for (let i = 0; i < 3; i++) {
         const life = (t * 0.8 + i / 3) % 1;
@@ -826,6 +1206,7 @@ export function drawBiomeProp(
       break;
     }
 
+    case 'tree_apple':
     case 'tree_oak': {
       ctx.fillStyle = '#422214';
       ctx.fillRect(x + 11, y - 34, 12, 34);
@@ -835,27 +1216,23 @@ export function drawBiomeProp(
       ctx.fillRect(x + 14, y - 32, 3, 30);
       ctx.fillStyle = '#6c3e20';
       ctx.fillRect(x + 9, y - 4, 16, 4);
+      drawPixelLine(ctx, x + 15, y - 8, x + 19, y - 30, '#643b35');
+      drawPixelLine(ctx, x + 19, y - 6, x + 21, y - 26, '#a6693c');
       const sway = Math.round(Math.sin(t * 1.6 + prop.x * 0.05));
       const ox = x + sway;
-      ctx.fillStyle = '#244c24';
-      ctx.fillRect(ox - 2, y - 54, 38, 19);
-      ctx.fillRect(ox + 1, y - 61, 32, 29);
-      ctx.fillRect(ox + 6, y - 66, 22, 8);
-      ctx.fillRect(ox + 10, y - 68, 14, 4);
-      ctx.fillStyle = '#468a36';
-      ctx.fillRect(ox, y - 53, 34, 15);
-      ctx.fillRect(ox + 3, y - 60, 28, 24);
-      ctx.fillRect(ox + 8, y - 65, 18, 9);
-      ctx.fillStyle = '#75bf45';
-      ctx.fillRect(ox + 8, y - 64, 15, 7);
-      ctx.fillRect(ox + 2, y - 55, 13, 8);
-      ctx.fillRect(ox + 17, y - 56, 13, 8);
-      ctx.fillStyle = '#b4e86a';
-      ctx.fillRect(ox + 9, y - 64, 8, 3);
-      ctx.fillStyle = '#e84d45';
-      ctx.fillRect(ox + 9, y - 43, 3, 3);
-      ctx.fillRect(ox + 23, y - 47, 3, 3);
-      ctx.fillRect(ox + 16, y - 54, 3, 3);
+      leafCluster(ctx, ox - 2, y - 55, 38, 20, '#28433e', '#3b6950', '#5d924d');
+      leafCluster(ctx, ox + 8, y - 52, 22, 21, '#28433e', '#4d814d', '#77a951');
+      leafCluster(ctx, ox + 1, y - 60, 17, 15, '#355944', '#619449', '#a7ce60');
+      leafCluster(ctx, ox + 15, y - 61, 19, 15, '#416e44', '#639746', '#93be54');
+      leafCluster(ctx, ox + 6, y - 68, 21, 13, '#4a7847', '#80aa4c', '#c2d770');
+      for (const [ax, ay] of [[9, -43], [23, -47], [17, -53], [28, -55]]) {
+        ctx.fillStyle = '#744047';
+        ctx.fillRect(ox + ax, y + ay, 4, 3);
+        ctx.fillStyle = '#ed6550';
+        ctx.fillRect(ox + ax + 1, y + ay - 1, 2, 3);
+        ctx.fillStyle = '#ffd18b';
+        ctx.fillRect(ox + ax + 1, y + ay - 1, 1, 1);
+      }
       break;
     }
 
@@ -864,19 +1241,23 @@ export function drawBiomeProp(
       ctx.fillRect(x + 10, y - 22, 8, 22);
       ctx.fillStyle = '#5e3c31';
       ctx.fillRect(x + 12, y - 22, 4, 22);
-      const tiers = [
-        { w: 32, yOff: 22, h: 16 },
-        { w: 26, yOff: 35, h: 15 },
-        { w: 18, yOff: 47, h: 14 },
-        { w: 10, yOff: 57, h: 10 },
-      ];
-      for (const tr of tiers) {
-        ctx.fillStyle = '#1b473e';
-        ctx.fillRect(x + 14 - tr.w / 2, y - tr.yOff - tr.h, tr.w, tr.h);
-        ctx.fillStyle = '#2d6e5a';
-        ctx.fillRect(x + 14 - tr.w / 2 + 2, y - tr.yOff - tr.h + 1, tr.w - 6, tr.h - 4);
-        ctx.fillStyle = '#51a67e';
-        ctx.fillRect(x + 14 - tr.w / 2 + 3, y - tr.yOff - tr.h + 1, Math.max(4, tr.w - 12), 3);
+      for (let tier = 0; tier < 4; tier++) {
+        const peak = y - 43 - tier * 9;
+        const center = x + 14 + Math.round(Math.sin(t * 1.3 + prop.x) * tier / 3);
+        const width = 16 - tier * 3;
+        for (let row = 0; row < 20 - tier; row++) {
+          const span = Math.max(1, Math.floor(width * row / (17 - tier)));
+          ctx.fillStyle = '#203b43';
+          ctx.fillRect(center - span, peak + row, span * 2 + 1, 1);
+          if (row > 1 && row < 18 - tier) {
+            ctx.fillStyle = row % 5 < 2 ? '#4b8c72' : '#316654';
+            ctx.fillRect(center - span + 1, peak + row, span + (span >> 1), 1);
+            if (row % 4 === 1) {
+              ctx.fillStyle = '#7bae82';
+              ctx.fillRect(center - span + 2, peak + row, 2 + tier % 2, 1);
+            }
+          }
+        }
       }
       break;
     }
@@ -895,6 +1276,13 @@ export function drawBiomeProp(
       ctx.fillRect(x + sw, y - 23, 12, 8);
       ctx.fillStyle = '#5c311b';
       ctx.fillRect(x + 3 + sw, y - 22, 6, 6);
+      ctx.fillStyle = '#97603a';
+      ctx.fillRect(x + 4 + sw, y - 21, 3, 3);
+      ctx.fillRect(x + 7 + sw, y - 19, 1, 1);
+      ctx.fillStyle = '#fff39a';
+      ctx.fillRect(x + 3 + sw, y - 25, 3, 1);
+      ctx.fillRect(x + 1 + sw, y - 22, 1, 2);
+      ctx.fillRect(x + 9 + sw, y - 23, 2, 1);
       break;
     }
 
@@ -924,6 +1312,16 @@ export function drawBiomeProp(
       ctx.fillRect(x + 19, y - 13, 2, 13);
       ctx.fillRect(x + 1, y - 10, 22, 1);
       ctx.fillRect(x + 1, y - 5, 22, 1);
+      ctx.fillStyle = '#e2ad70';
+      ctx.fillRect(x + 3, y - 14, 2, 1);
+      ctx.fillRect(x + 19, y - 14, 2, 1);
+      ctx.fillRect(x + 7, y - 10, 6, 1);
+      ctx.fillRect(x + 11, y - 5, 5, 1);
+      ctx.fillStyle = '#66505a';
+      for (const dx of [4, 20]) {
+        ctx.fillRect(x + dx, y - 10, 1, 1);
+        ctx.fillRect(x + dx, y - 5, 1, 1);
+      }
       break;
     }
 
@@ -943,6 +1341,7 @@ export function drawBiomeProp(
     }
 
     case 'lantern': {
+      drawPixelGlow(ctx, x + 13, y - 22, 15, 'ember', 0.27 + Math.sin(t * 9 + prop.x) * 0.05);
       ctx.fillStyle = '#3d2215';
       ctx.fillRect(x + 6, y - 28, 3, 28);
       ctx.fillRect(x + 6, y - 28, 8, 2);
@@ -955,28 +1354,42 @@ export function drawBiomeProp(
       ctx.fillRect(x + 11, y - 24, 4, 5);
       ctx.fillStyle = '#fffce0';
       ctx.fillRect(x + 12, y - 23, 2, 2);
+      ctx.fillStyle = '#936b62';
+      ctx.fillRect(x + 11, y - 26, 4, 1);
+      ctx.fillRect(x + 10, y - 19, 6, 1);
+      ctx.fillStyle = '#6a4b54';
+      ctx.fillRect(x + 14, y - 24, 1, 5);
       break;
     }
 
     case 'giant_mushroom_bg': {
-      ctx.fillStyle = '#3f2e47';
-      ctx.fillRect(x + 12, y - 26, 10, 26);
-      ctx.fillStyle = '#d6c3df';
-      ctx.fillRect(x + 14, y - 26, 6, 26);
-      ctx.fillStyle = '#361f52';
-      ctx.fillRect(x + 2, y - 40, 30, 15);
-      ctx.fillRect(x + 6, y - 44, 22, 5);
-      ctx.fillStyle = '#7b55b8';
-      ctx.fillRect(x + 4, y - 39, 26, 12);
-      ctx.fillRect(x + 8, y - 43, 18, 5);
-      ctx.fillStyle = '#8ef5ff';
-      ctx.fillRect(x + 8, y - 38, 4, 3);
-      ctx.fillRect(x + 18, y - 41, 4, 3);
-      ctx.fillRect(x + 22, y - 34, 4, 3);
+      drawPixelGlow(ctx, x + 17, y - 34, 26, 'violet', 0.22);
+      ctx.fillStyle = '#443553';
+      ctx.fillRect(x + 12, y - 29, 9, 28);
+      ctx.fillRect(x + 10, y - 4, 14, 4);
+      ctx.fillStyle = '#947b9f';
+      ctx.fillRect(x + 13, y - 26, 6, 24);
+      ctx.fillStyle = '#cbb6bf';
+      ctx.fillRect(x + 14, y - 24, 2, 18);
+      ctx.fillRect(x + 12, y - 4, 3, 2);
+      pixelOval(ctx, x + 17, y - 34, 17, 10, '#3b2b57');
+      pixelOval(ctx, x + 17, y - 30, 14, 4, '#87689e');
+      for (const offset of [-10, -6, 0, 6, 10]) {
+        drawPixelLine(ctx, x + 17, y - 27, x + 17 + offset, y - 31, '#54416f');
+      }
+      pixelOval(ctx, x + 17, y - 36, 15, 7, '#8259a9');
+      pixelOval(ctx, x + 15, y - 39, 10, 3, '#b581bc');
+      for (const [dx, dy] of [[8, -37], [17, -41], [23, -35], [28, -33], [13, -33]]) {
+        ctx.fillStyle = '#5daab5';
+        ctx.fillRect(x + dx, y + dy, 3, 2);
+        ctx.fillStyle = Math.sin(t * 2 + dx) > -0.3 ? '#b7ffe8' : '#8ed4d6';
+        ctx.fillRect(x + dx + 1, y + dy - 1, 1, 2);
+      }
       break;
     }
 
     case 'firefly_lantern': {
+      drawPixelGlow(ctx, x + 9, y - 14, 17, 'mint', 0.24 + 0.05 * Math.sin(t * 4));
       ctx.fillStyle = '#27283f';
       ctx.fillRect(x + 7, y - 13, 4, 13);
       ctx.fillRect(x + 2, y - 17, 14, 5);
@@ -987,6 +1400,10 @@ export function drawBiomeProp(
       ctx.fillRect(x + 4, y - 15, 10, 3);
       ctx.fillStyle = '#dafde0';
       ctx.fillRect(x + 6, y - 14, 6, 2);
+      ctx.fillStyle = '#456175';
+      ctx.fillRect(x + 4, y - 15, 1, 3);
+      ctx.fillRect(x + 13, y - 15, 1, 3);
+      ctx.fillRect(x + 3, y - 12, 12, 1);
       for (let i = 0; i < 4; i++) {
         const phase = t * (1.1 + i * 0.2) + i * 2 + prop.x * 0.04;
         const flyX = Math.round(x + 9 + Math.cos(phase) * (11 + i * 2));
@@ -1004,8 +1421,10 @@ export function drawBiomeProp(
       ctx.fillRect(x + 4, y - 42, 10, 42);
       ctx.fillStyle = '#c4b199';
       ctx.fillRect(x + 4, y - 42, 3, 40);
+      carvedStone(ctx, x + 3, y - 42, 12, 42, 5);
       ctx.fillStyle = '#7d6b5d';
       ctx.fillRect(x, y - 46, 18, 5);
+      ctx.fillRect(x + 1, y - 4, 16, 4);
       ctx.fillStyle = '#8aa844';
       ctx.fillRect(x + 2, y - 46, 8, 3);
       ctx.fillRect(x + 4, y - 43, 3, 6);
@@ -1013,19 +1432,32 @@ export function drawBiomeProp(
     }
 
     case 'ruin_arch': {
-      ctx.fillStyle = '#4a3d38';
+      ctx.fillStyle = '#524050';
       ctx.fillRect(x, y - 56, 10, 56);
       ctx.fillRect(x + 36, y - 56, 10, 56);
-      ctx.fillRect(x - 2, y - 62, 50, 12);
-      ctx.fillStyle = '#9c8976';
+      ctx.fillStyle = '#a28b78';
       ctx.fillRect(x + 2, y - 54, 6, 54);
       ctx.fillRect(x + 38, y - 54, 6, 54);
-      ctx.fillRect(x, y - 60, 46, 8);
-      ctx.fillStyle = '#c4b199';
-      ctx.fillRect(x + 2, y - 59, 42, 2);
+      carvedStone(ctx, x + 1, y - 53, 8, 53, 1);
+      carvedStone(ctx, x + 37, y - 53, 8, 53, 4);
+      for (let dx = -2; dx < 48; dx++) {
+        const shoulder = Math.floor(11 * ((dx - 23) / 24) ** 2);
+        const top = y - 63 + shoulder;
+        ctx.fillStyle = '#524050';
+        ctx.fillRect(x + dx, top, 1, 10);
+        if (dx % 7 === 0) continue;
+        ctx.fillStyle = '#a28b78';
+        ctx.fillRect(x + dx, top + 1, 1, 7);
+        ctx.fillStyle = '#d5b697';
+        ctx.fillRect(x + dx, top + 2, 1, 1);
+      }
+      ctx.fillStyle = '#8b7373';
+      ctx.fillRect(x - 1, y - 4, 12, 4);
+      ctx.fillRect(x + 35, y - 4, 12, 4);
       ctx.fillStyle = '#8aa844';
-      ctx.fillRect(x + 6, y - 61, 14, 3);
-      ctx.fillRect(x + 30, y - 61, 10, 4);
+      ctx.fillRect(x + 13, y - 61, 9, 2);
+      ctx.fillRect(x + 29, y - 62, 8, 2);
+      ctx.fillRect(x + 34, y - 60, 2, 5);
       break;
     }
 
@@ -1047,31 +1479,43 @@ export function drawBiomeProp(
     case 'bush': {
       const c1 = biome === 'ruins' ? '#6d8239' : '#3a7a34';
       const c2 = biome === 'ruins' ? '#95ab4a' : '#65b044';
-      ctx.fillStyle = '#254a22';
-      ctx.fillRect(x, y - 10, 20, 10);
-      ctx.fillRect(x + 3, y - 13, 14, 4);
-      ctx.fillStyle = c1;
-      ctx.fillRect(x + 1, y - 9, 18, 8);
-      ctx.fillStyle = c2;
-      ctx.fillRect(x + 4, y - 12, 10, 5);
+      leafCluster(ctx, x, y - 10, 20, 10, '#294841', c1, c2);
+      leafCluster(ctx, x + 3, y - 14, 12, 10, c1, c2, '#aac867');
       ctx.fillStyle = '#f25c5c';
       ctx.fillRect(x + 5, y - 7, 2, 2);
       ctx.fillRect(x + 13, y - 8, 2, 2);
+      ctx.fillStyle = '#ffae8a';
+      ctx.fillRect(x + 5, y - 7, 1, 1);
+      ctx.fillRect(x + 13, y - 8, 1, 1);
       break;
     }
 
     case 'campfire': {
+      const pulse = Math.sin(t * 11 + prop.x);
+      drawPixelGlow(ctx, x + 10, y - 9, 26, 'ember', 0.33 + pulse * 0.045);
       ctx.fillStyle = '#472515';
       ctx.fillRect(x + 2, y - 5, 16, 5);
       ctx.fillStyle = '#8c512a';
       ctx.fillRect(x + 4, y - 4, 12, 3);
-      const f = Math.round(Math.sin(t * 14) * 2);
-      ctx.fillStyle = '#eb5e28';
-      ctx.fillRect(x + 5, y - 12 + f, 10, 8 - f);
-      ctx.fillStyle = '#ffb703';
-      ctx.fillRect(x + 7, y - 15 - f, 6, 10 + f);
+      ctx.fillStyle = '#d38a52';
+      ctx.fillRect(x + 3, y - 3, 3, 2);
+      ctx.fillRect(x + 14, y - 4, 3, 2);
+      for (let row = 0; row < 11 + Math.round(pulse * 2); row++) {
+        const width = Math.max(1, 5 - Math.floor(row * 0.45));
+        const bend = Math.round(Math.sin(t * 9 + row * 0.25) * row * 0.18);
+        ctx.fillStyle = '#e76541';
+        ctx.fillRect(x + 10 + bend - width, y - 5 - row, width * 2 + 1, 1);
+        if (width < 2) continue;
+        ctx.fillStyle = '#ffb447';
+        ctx.fillRect(x + 11 + bend - width, y - 5 - row, width * 2 - 2, 1);
+      }
       ctx.fillStyle = '#fff5b8';
       ctx.fillRect(x + 9, y - 9, 3, 4);
+      for (let i = 0; i < 3; i++) {
+        const age = wrap(t * 1.3 + i / 3, 1);
+        ctx.fillStyle = age < 0.5 ? '#ffe191' : '#da7859';
+        ctx.fillRect(x + 7 + i * 3 + Math.round(age * 3), y - 15 - Math.round(age * 12), 1, 1);
+      }
       break;
     }
 
@@ -1081,6 +1525,7 @@ export function drawBiomeProp(
       ctx.fillRect(x + 2, y - 16, 30, 16);
       ctx.fillStyle = '#a86432';
       ctx.fillRect(x + 4, y - 14, 26, 5);
+      woodGrain(ctx, x + 4, y - 15, 26, 5, '#d69a5d', '#854829');
       ctx.fillStyle = '#6e3d1c';
       ctx.fillRect(x + 5, y - 9, 4, 9);
       ctx.fillRect(x + 25, y - 9, 4, 9);
@@ -1091,8 +1536,16 @@ export function drawBiomeProp(
       ctx.fillRect(x + 6, y - 24, 22, 4);
       ctx.fillStyle = '#c4cde0';
       ctx.fillRect(x + 8, y - 24, 14, 1);
+      ctx.fillRect(x + 7, y - 22, 3, 1);
+      ctx.fillStyle = '#566382';
+      ctx.fillRect(x + 13, y - 20, 7, 3);
+      ctx.fillRect(x + 10, y - 17, 13, 1);
+      ctx.fillStyle = '#343047';
+      ctx.fillRect(x + 5, y - 23, 4, 2);
+      ctx.fillRect(x + 23, y - 23, 7, 2);
       // Warm glowing ember forge beside anvil
       const flick = Math.sin(t * 11) > 0;
+      drawPixelGlow(ctx, x + 28, y - 17, 12, 'ember', flick ? 0.24 : 0.16);
       ctx.fillStyle = flick ? '#ff912b' : '#eb5324';
       ctx.fillRect(x + 25, y - 19, 5, 5);
       ctx.fillStyle = '#fff3a3';
@@ -1108,6 +1561,11 @@ export function drawBiomeProp(
       ctx.fillRect(x + 3, y - 9, 24, 8);
       ctx.fillStyle = '#ffadc2';
       ctx.fillRect(x + 6, y - 8, 18, 5);
+      ctx.fillStyle = '#a84769';
+      ctx.fillRect(x + 5, y - 3, 20, 2);
+      ctx.fillRect(x + 4, y - 7, 2, 4);
+      ctx.fillStyle = '#ffe0d6';
+      for (let stitch = 7; stitch < 25; stitch += 4) ctx.fillRect(x + stitch, y - 3, 1, 1);
       // Little wooden sign with cat ears!
       ctx.fillStyle = '#5c3119';
       ctx.fillRect(x + 28, y - 22, 3, 22);
@@ -1118,11 +1576,17 @@ export function drawBiomeProp(
       ctx.fillStyle = '#5c2e14';
       ctx.fillRect(x + 25, y - 25, 2, 2);
       ctx.fillRect(x + 31, y - 25, 2, 2);
+      ctx.fillRect(x + 28, y - 23, 2, 1);
+      ctx.fillStyle = '#bd7c66';
+      ctx.fillRect(x + 23, y - 23, 2, 1);
+      ctx.fillRect(x + 33, y - 23, 2, 1);
       // Fish bowl
       ctx.fillStyle = '#5ab4e6';
       ctx.fillRect(x + 10, y - 14, 8, 4);
       ctx.fillStyle = '#ffe56b';
       ctx.fillRect(x + 12, y - 15, 4, 2);
+      ctx.fillStyle = '#daefe6';
+      ctx.fillRect(x + 11, y - 13, 6, 1);
       break;
     }
 
@@ -1134,12 +1598,17 @@ export function drawBiomeProp(
       ctx.fillRect(x + 2, y - 16, 44, 16);
       ctx.fillStyle = '#b87236';
       ctx.fillRect(x + 4, y - 14, 40, 14);
+      woodGrain(ctx, x + 4, y - 13, 40, 13, '#cf9557', '#935b39');
       ctx.fillStyle = '#e8ba6d';
       ctx.fillRect(x + 4, y - 15, 40, 2);
       // Striped canopy awning
       for (let s = 0; s < 8; s++) {
         ctx.fillStyle = s % 2 === 0 ? '#3f84d6' : '#fff8e8';
         ctx.fillRect(x + s * 6, y - 42, 6, 9);
+        ctx.fillStyle = s % 2 === 0 ? '#3265a7' : '#c0b6ca';
+        ctx.fillRect(x + s * 6 + 1, y - 34, 4, 2);
+        ctx.fillStyle = s % 2 === 0 ? '#7cb2de' : '#fffcf4';
+        ctx.fillRect(x + s * 6 + 1, y - 41, 4, 1);
       }
       ctx.fillStyle = '#294d80';
       ctx.fillRect(x, y - 43, 48, 2);
@@ -1148,6 +1617,11 @@ export function drawBiomeProp(
       ctx.fillRect(x + 10, y - 20, 6, 5);
       ctx.fillStyle = '#e34848';
       ctx.fillRect(x + 30, y - 20, 6, 5);
+      ctx.fillStyle = '#ffd29c';
+      ctx.fillRect(x + 31, y - 21, 4, 1);
+      ctx.fillRect(x + 31, y - 19, 1, 3);
+      ctx.fillStyle = '#fff19d';
+      ctx.fillRect(x + 11, y - 19, 2, 2);
       break;
     }
 
@@ -1158,8 +1632,14 @@ export function drawBiomeProp(
       ctx.fillRect(x + 6, y - 34, 16, 5);
       ctx.fillStyle = '#9c4529';
       ctx.fillRect(x + 6, y - 28, 16, 26);
+      woodGrain(ctx, x + 6, y - 27, 16, 25, '#ad5d3f', '#774050');
       ctx.fillStyle = '#ffd866';
       ctx.fillRect(x + 7, y - 32, 14, 4);
+      ctx.fillStyle = '#d59362';
+      ctx.fillRect(x + 6, y - 27, 16, 1);
+      ctx.fillStyle = '#3c2c49';
+      ctx.fillRect(x + 7, y - 26, 14, 13);
+      drawPixelGlow(ctx, x + 14, y - 20, 13, 'aqua', 0.18 + 0.04 * Math.sin(t * 7));
       const bar1 = 3 + Math.round(Math.abs(Math.sin(t * 7)) * 6);
       const bar2 = 3 + Math.round(Math.abs(Math.cos(t * 9)) * 6);
       ctx.fillStyle = '#7ef2ff';
@@ -1168,6 +1648,8 @@ export function drawBiomeProp(
       ctx.fillRect(x + 15, y - 14 - bar2, 4, bar2);
       ctx.fillStyle = '#5c3119';
       ctx.fillRect(x + 8, y - 11, 12, 8);
+      ctx.fillStyle = '#bb875f';
+      for (let row = 0; row < 4; row++) ctx.fillRect(x + 9, y - 11 + row * 2, 10, 1);
       break;
     }
 
@@ -1179,12 +1661,19 @@ export function drawBiomeProp(
       ctx.fillRect(x + 1, y - 34, 34, 22);
       ctx.fillStyle = '#d9b06e';
       ctx.fillRect(x + 3, y - 32, 30, 18);
+      woodGrain(ctx, x + 3, y - 32, 30, 18, '#e5bc7b', '#b58a5b');
+      ctx.fillStyle = '#ffdf9b';
+      ctx.fillRect(x + 3, y - 32, 30, 1);
       // Mini gold medals pinned on board
       for (let i = 0; i < 4; i++) {
         ctx.fillStyle = i % 2 === 0 ? '#ffe052' : '#7ef2ff';
         ctx.fillRect(x + 6 + i * 6, y - 28, 4, 5);
         ctx.fillStyle = '#e84848';
         ctx.fillRect(x + 7 + i * 6, y - 23, 2, 3);
+        ctx.fillStyle = '#fff1ba';
+        ctx.fillRect(x + 7 + i * 6, y - 27, 1, 2);
+        ctx.fillStyle = '#9b705e';
+        ctx.fillRect(x + 6 + i * 6, y - 19, 4, 1);
       }
       break;
     }
@@ -1197,18 +1686,27 @@ export function drawBiomeProp(
       ctx.fillRect(x + 6, y - 40, 18, 40);
       ctx.fillStyle = '#b59eb8';
       ctx.fillRect(x + 7, y - 38, 4, 36);
-      const glow = Math.sin(t * 5) > -0.2;
-      ctx.fillStyle = glow ? '#ff668a' : '#c77dff';
-      ctx.fillRect(x + 12, y - 30, 6, 12);
+      carvedStone(ctx, x + 5, y - 39, 20, 39, 1);
+      ctx.fillStyle = '#4c354d';
+      ctx.fillRect(x + 11, y - 32, 8, 17);
+      const glow = Math.sin(t * 5);
+      drawPixelGlow(ctx, x + 15, y - 24, 19, 'violet', 0.25 + glow * 0.08);
+      crystalFacet(ctx, x + 15, y - 18, 7, 13, '#59355f', glow > -0.2 ? '#eb75b2' : '#9d70cc', '#ffe2ea');
       ctx.fillStyle = '#ffe566';
       ctx.fillRect(x + 8, y - 46, 14, 5);
       ctx.fillRect(x + 9, y - 49, 3, 3);
       ctx.fillRect(x + 14, y - 50, 3, 4);
       ctx.fillRect(x + 19, y - 49, 3, 3);
+      ctx.fillStyle = '#be774f';
+      ctx.fillRect(x + 8, y - 43, 14, 2);
+      ctx.fillStyle = '#fff2b5';
+      ctx.fillRect(x + 14, y - 49, 2, 3);
+      ctx.fillRect(x + 10, y - 45, 10, 1);
       break;
     }
 
     case 'departure_gate': {
+      drawPixelGlow(ctx, x + 21, y - 16, 26, 'aqua', 0.2 + Math.sin(t * 4) * 0.035);
       // Sunny Stardew Adventure Archway Signpost!
       ctx.fillStyle = '#3f2010';
       ctx.fillRect(x + 2, y - 40, 5, 40);
@@ -1218,12 +1716,24 @@ export function drawBiomeProp(
       ctx.fillRect(x + 3, y - 38, 3, 38);
       ctx.fillRect(x + 36, y - 38, 3, 38);
       ctx.fillRect(x, y - 44, 42, 8);
+      woodGrain(ctx, x + 1, y - 44, 40, 8, '#e8af64', '#a76243');
       ctx.fillStyle = '#fff0b3';
       ctx.fillRect(x + 6, y - 42, 30, 4);
-      // Swirling portal sparkle beneath arch
-      const p = 0.22 + Math.sin(t * 4) * 0.1;
-      ctx.fillStyle = `rgba(126, 242, 255, ${p})`;
-      ctx.fillRect(x + 8, y - 34, 26, 34);
+      ctx.fillStyle = '#925940';
+      ctx.fillRect(x + 15, y - 41, 11, 1);
+      ctx.fillRect(x + 25, y - 42, 2, 3);
+      for (let knot = 0; knot < 4; knot++) {
+        ctx.fillRect(x + 4, y - 8 - knot * 8, 1, 4);
+        ctx.fillRect(x + 37, y - 11 - knot * 7, 1, 4);
+      }
+      pixelOval(ctx, x + 21, y - 17, 11, 16, 'rgba(121,203,236,0.19)');
+      for (let i = 0; i < 12; i++) {
+        const phase = t * 2.4 + i * Math.PI / 6;
+        const px = x + 21 + Math.round(Math.cos(phase) * (7 + i % 4));
+        const py = y - 17 + Math.round(Math.sin(phase) * (12 + i % 4));
+        ctx.fillStyle = i % 4 === 0 ? '#ddfff2' : 'rgba(132,229,240,0.64)';
+        ctx.fillRect(px, py, 1 + i % 3, 1);
+      }
       break;
     }
   }
@@ -1247,28 +1757,91 @@ export function drawBiomeWeather(
 ): void {
   const { count, dx, dy, alpha } = MOTE_MOTION[biome];
   const colors = BIOME_PALETTES[biome].moteColors;
+  const ctxAlpha = ctx.globalAlpha;
   ctx.save();
   for (let i = 0; i < count; i++) {
     const phase = t * (0.65 + i % 4 * 0.21) + i * 2.13;
-    const depth = i % 3 === 0 ? 0.82 : 0.46;
-    const x = Math.round(wrap(i * 83 + t * dx + Math.sin(phase) * 9 - camX * depth, VIEW_W + 12)) - 6;
-    const y = Math.round(wrap(i * 41 + t * dy + Math.cos(phase) * 7 - camY * depth, VIEW_H + 12)) - 6;
-    const pulse = 0.53 + 0.42 * Math.sin(2.3 * phase);
-    ctx.globalAlpha = alpha * pulse;
+    const near = i % 3 === 0;
+    const depth = near ? 0.86 : 0.42;
+    const speed = near ? 1 : 0.72;
+    const life = wrap(t * (0.38 + (i % 4) * 0.06) + i * 0.31, 1);
+    const x = Math.round(wrap(i * 83 + t * dx * speed + Math.sin(phase) * 9 - camX * depth, VIEW_W + 16)) - 8;
+    const y = Math.round(wrap(i * 41 + t * dy * speed + Math.cos(phase) * 7 - camY * depth, VIEW_H + 16)) - 8;
+    const pulse = 0.52 + 0.44 * Math.sin(2.3 * phase);
+    const opacity = ctxAlpha * alpha * (near ? 1 : 0.68);
+    ctx.globalAlpha = opacity * pulse;
     ctx.fillStyle = colors[i % colors.length];
-    if (biome === 'forest' || biome === 'mine' || biome === 'volcano') {
-      ctx.fillRect(x, y, 2, biome === 'volcano' ? 2 + i % 2 : 1);
-      if (pulse > 0.7 && i % 2 === 0) {
-        ctx.globalAlpha *= 0.35;
-        ctx.fillRect(x - 1, y - 1, 4, 3);
-        if (biome === 'mine') ctx.fillRect(x, y - 2, 1, 5);
+    switch (biome) {
+      case 'farm': {
+        const turn = Math.sin(phase * 2.6);
+        ctx.globalAlpha = opacity * (0.68 + pulse * 0.32);
+        ctx.fillRect(x, y, i % 3 === 0 ? 1 : 2, 1);
+        if (i % 3 === 0) {
+          ctx.fillRect(x - 1, y - 1, 3, 1);
+          ctx.fillRect(x + Math.round(turn), y + 1, 1, 2);
+        } else {
+          ctx.fillRect(x + Math.sign(turn), y + 1, 2, 1);
+          ctx.fillStyle = '#fff4de';
+          if (near) ctx.fillRect(x + 1, y, 1, 1);
+        }
+        break;
       }
-    } else if (biome === 'dock') {
-      ctx.fillRect(x, y, 2 + i % 4, 1);
-      if (pulse > 0.7) ctx.fillRect(x + 2, y - 1, 1, 1);
-    } else {
-      ctx.fillRect(x, y, 2, 1);
-      ctx.fillRect(x + (Math.sin(phase * 3) > 0 ? 1 : -1), y + 1, 2, 1);
+      case 'dock':
+        ctx.fillRect(x, y, near ? 3 : 1, 1);
+        if (pulse > 0.72) {
+          ctx.fillRect(x, y - 1, 1, 3);
+          ctx.globalAlpha *= 0.5;
+          ctx.fillRect(x + 3, y, 2 + i % 3, 1);
+        }
+        break;
+      case 'forest': {
+        const direction = Math.cos(phase) >= 0 ? 1 : -1;
+        ctx.fillRect(x, y, near ? 2 : 1, 1);
+        ctx.globalAlpha *= 0.43;
+        ctx.fillRect(x - direction * 2, y + 1, 1, 1);
+        if (near && pulse > 0.65) {
+          drawPixelGlow(ctx, x, y, 5, 'mint', 0.52);
+          ctx.globalAlpha *= 0.5;
+          ctx.fillRect(x - direction * 4, y + 1, 1, 1);
+        }
+        break;
+      }
+      case 'mine': {
+        const arm = near ? 2 : 1;
+        const angle = phase * 1.4;
+        ctx.fillRect(x, y, 1, 1);
+        if (pulse > 0.5) {
+          for (let cross = 0; cross < 4; cross++) {
+            const theta = angle + cross * Math.PI / 2;
+            ctx.fillRect(x + Math.round(Math.cos(theta) * arm), y + Math.round(Math.sin(theta) * arm), 1, 1);
+          }
+        }
+        break;
+      }
+      case 'volcano': {
+        const rise = y - Math.round(life * 12);
+        ctx.globalAlpha = opacity * (1 - life) ** 1.5;
+        ctx.fillStyle = colors[life < 0.3 ? 0 : life < 0.67 ? 1 : 2];
+        ctx.fillRect(x, rise, 1, near && life < 0.72 ? 2 : 1);
+        if (near && life < 0.45) {
+          ctx.globalAlpha *= 0.4;
+          ctx.fillRect(x - 1, rise + 3, 1, 2);
+        }
+        break;
+      }
+      case 'ruins': {
+        const turn = Math.round(Math.sin(phase * 2.2));
+        ctx.globalAlpha = opacity * (0.63 + pulse * 0.37);
+        ctx.fillRect(x, y, 2, 1);
+        ctx.fillRect(x + turn, y + 1, 2, 1);
+        if (near && turn !== 0) {
+          ctx.fillStyle = '#ffe2a0';
+          ctx.fillRect(x + turn, y - 1, 1, 1);
+          ctx.fillStyle = '#a75c62';
+          ctx.fillRect(x - turn, y + 2, 1, 1);
+        }
+        break;
+      }
     }
   }
   ctx.restore();
