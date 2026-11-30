@@ -19,8 +19,10 @@ export const JUMP_BUFFER_TIME = 0.13;
 export const DASH_DURATION = 0.15;
 export const DASH_SPEED = 355;
 export const DASH_COOLDOWN = 0.72;
+export const DASH_BUFFER_TIME = 0.10;
 
 export const ATTACK_DURATION = 0.24;
+export const ATTACK_BUFFER_TIME = 0.19;
 export const ATTACK_ACTIVE_START = 0.025;
 export const ATTACK_ACTIVE_END = 0.18;
 export const COMBO_RESET_WINDOW = 0.65;
@@ -229,10 +231,12 @@ export interface PlayerState {
   hurtTimer: number;
   dashTimer: number;
   dashCooldown: number;
+  bufferedDash: { timeLeft: number; facing: Facing } | null;
   canAirDash: boolean;
   dashAfterimages: WindAfterimage[];
   attackTimer: number;
   attackCooldown: number;
+  bufferedAttack: { timeLeft: number; downHeld: boolean } | null;
   attackSwingId: number;
   meleeComboStep: 1 | 2 | 3;
   meleeComboWindow: number;

@@ -59,7 +59,9 @@ import {
   VICTORY_REUNION_DIALOGUE,
 } from './story';
 import {
+  ATTACK_BUFFER_TIME,
   COYOTE_TIME,
+  DASH_BUFFER_TIME,
   DASH_COOLDOWN,
   DASH_DURATION,
   DASH_SPEED,
@@ -152,10 +154,12 @@ function createPlayerAtSpawn(
     hurtTimer: 0,
     dashTimer: 0,
     dashCooldown: 0,
+    bufferedDash: null,
     canAirDash: true,
     dashAfterimages: [],
     attackTimer: 0,
     attackCooldown: 0,
+    bufferedAttack: null,
     attackSwingId: 0,
     meleeComboStep: 1,
     meleeComboWindow: 0,
@@ -545,6 +549,7 @@ export function respawnAtCheckpoint(state: GameState): void {
   state.player.hp = state.player.maxHp;
   state.player.invulnTimer = 1.6;
   state.player.hurtTimer = 0;
+  clearActionBuffers(state.player);
   state.player.lastSafeX = cpX;
   state.player.lastSafeY = cpY;
 
@@ -799,6 +804,35 @@ function handleInteractKey(state: GameState, audio: GameAudioEvents): void {
   triggerHugJett(state, audio);
 }
 
+function clearActionBuffers(player: PlayerState): void {
+  player.jumpBufferTimer = 0;
+  player.bufferedDash = null;
+  player.bufferedAttack = null;
+}
+
+function bufferActions(player: PlayerState, input: InputSnapshot, dt: number): void {
+  player.jumpBufferTimer = input.jumpPressed
+    ? JUMP_BUFFER_TIME
+    : Math.max(0, player.jumpBufferTimer - dt);
+
+  if (input.dashPressed) {
+    player.bufferedDash = {
+      timeLeft: DASH_BUFFER_TIME,
+      facing: input.right ? 1 : input.left ? -1 : player.facing,
+    };
+  } else if (player.bufferedDash) {
+    player.bufferedDash.timeLeft -= dt;
+    if (player.bufferedDash.timeLeft <= 0) player.bufferedDash = null;
+  }
+
+  if (input.attackPressed) {
+    player.bufferedAttack = { timeLeft: ATTACK_BUFFER_TIME, downHeld: input.downHeld };
+  } else if (player.bufferedAttack) {
+    player.bufferedAttack.timeLeft -= dt;
+    if (player.bufferedAttack.timeLeft <= 0) player.bufferedAttack = null;
+  }
+}
+
 function updatePlayer(
   state: GameState,
   input: InputSnapshot,
@@ -873,7 +907,7 @@ function updatePlayer(
 
   // Shift Wind Dash!
   if (
-    input.dashPressed &&
+    player.bufferedDash &&
     player.dashCooldown <= 0 &&
     player.dashTimer <= 0 &&
     (player.onGround || player.canAirDash)
@@ -882,8 +916,8 @@ function updatePlayer(
     player.dashCooldown = dashCdBase;
     player.attackSwingId += 1;
     if (!player.onGround) player.canAirDash = false;
-    const dashDir = input.right ? 1 : input.left ? -1 : player.facing;
-    player.facing = dashDir > 0 ? 1 : -1;
+    player.facing = player.bufferedDash.facing;
+    player.bufferedDash = null;
     player.vx = player.facing * DASH_SPEED;
     player.vy = 0;
     player.idleTime = 0;
@@ -942,12 +976,6 @@ function updatePlayer(
       }
     }
   } else if (!isWhirlwind) {
-    if (input.jumpPressed) {
-      player.jumpBufferTimer = JUMP_BUFFER_TIME;
-    } else if (player.jumpBufferTimer > 0) {
-      player.jumpBufferTimer = Math.max(0, player.jumpBufferTimer - dt);
-    }
-
     if (player.onGround) {
       player.coyoteTimer = COYOTE_TIME;
       player.canAirDash = true;
@@ -1022,8 +1050,10 @@ function updatePlayer(
     }
   }
 
-  if (input.attackPressed && !isWhirlwind && !state.isHomestead) {
-    triggerPlayerAttack(player, state, input.downHeld, audio);
+  if (player.bufferedAttack && !isWhirlwind && !state.isHomestead) {
+    if (triggerPlayerAttack(player, state, player.bufferedAttack.downHeld, audio)) {
+      player.bufferedAttack = null;
+    }
   }
   if (input.eatPressed) {
     tryEatFromPouch(state, audio);
@@ -1329,6 +1359,14 @@ export function stepGame(
   const dt = Math.min(0.05, Math.max(0, rawDt));
   state.elapsedTime += dt;
 
+  if (
+    state.mode !== 'playing' || state.dialogueQueue.length > 0 ||
+    state.homesteadModal !== null || state.blessingChoices.length > 0 ||
+    state.journalOpen || input.pausePressed || input.journalPressed
+  ) {
+    clearActionBuffers(state.player);
+  }
+
   // Achievement unlock toasts decay smoothly in all modes
   for (const toast of state.achievementToasts) toast.timer -= dt;
   state.achievementToasts = state.achievementToasts.filter((t) => t.timer > 0);
@@ -1523,6 +1561,8 @@ export function stepGame(
   if (state.stageBannerTimer > 0) state.stageBannerTimer = Math.max(0, state.stageBannerTimer - dt);
   if (state.shakeTimer > 0) state.shakeTimer = Math.max(0, state.shakeTimer - dt);
 
+  // Keep input responsive without advancing cooldowns or aging the queue during hit-stop.
+  bufferActions(state.player, input, state.hitStopTimer > 0 ? 0 : dt);
   if (state.hitStopTimer > 0) {
     state.hitStopTimer = Math.max(0, state.hitStopTimer - dt);
     updateEffects(state, dt * 0.35);

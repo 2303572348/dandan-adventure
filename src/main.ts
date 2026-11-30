@@ -59,19 +59,21 @@ function toggleFullscreen(): void {
   }
 }
 
-const touchControls = new TouchControlsController(
-  input,
-  () => sound.unlock(),
-  () => {
-    sound.unlock();
-    sound.toggleMute();
-    updateSoundButtonLabel();
-  },
-  toggleFullscreen
-);
+const touchControls = import.meta.env.VITE_ENABLE_MOBILE === 'true'
+  ? new TouchControlsController(
+      input,
+      () => sound.unlock(),
+      () => {
+        sound.unlock();
+        sound.toggleMute();
+        updateSoundButtonLabel();
+      },
+      toggleFullscreen
+    )
+  : null;
 
 function fitCanvasSize(): void {
-  const mobile = touchControls.isEnabled();
+  const mobile = touchControls?.isEnabled() ?? false;
   const isPortrait = window.innerHeight > window.innerWidth;
   const padX = mobile ? (isPortrait ? 16 : 8) : 28;
   const padY = mobile ? (isPortrait ? 250 : 10) : 68;
@@ -108,10 +110,13 @@ soundBtn?.addEventListener('click', () => {
   updateSoundButtonLabel();
 });
 
-mobileBtn?.addEventListener('click', () => {
-  touchControls.toggleManual();
-  fitCanvasSize();
-});
+if (mobileBtn && touchControls) {
+  mobileBtn.hidden = false;
+  mobileBtn.addEventListener('click', () => {
+    touchControls.toggleManual();
+    fitCanvasSize();
+  });
+}
 
 fsBtn?.addEventListener('click', toggleFullscreen);
 
@@ -220,7 +225,7 @@ function frame(now: number): void {
   sound.playEvents({ ...uiAudio, ...audioEvents });
 
   // Sync mobile multi-touch virtual gamepad visibility & Bond Ultimate pulse glow!
-  touchControls.syncWithState(state);
+  touchControls?.syncWithState(state);
 
   const activeBoss = state.enemies.find(
     (e) => e.alive && isBossKind(e.kind)
@@ -238,7 +243,7 @@ function frame(now: number): void {
 
   ctx.save();
   ctx.setTransform(currentDpr, 0, 0, currentDpr, 0, 0);
-  renderer.render(ctx, state, touchControls.isEnabled());
+  renderer.render(ctx, state, touchControls?.isEnabled() ?? false);
   ctx.restore();
 
   requestAnimationFrame(frame);

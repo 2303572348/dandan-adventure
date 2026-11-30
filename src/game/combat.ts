@@ -1363,6 +1363,20 @@ export function resolveCombat(state: GameState, audio: GameAudioEvents): void {
         audio.deflect = true;
         registerComboHit(state);
         addBondEnergy(state, 6);
+        for (let i = -3; i <= 3; i++) {
+          state.particles.push({
+            x: proj.x - player.facing * proj.radius,
+            y: proj.y,
+            vx: player.facing * (120 - Math.abs(i) * 17),
+            vy: i * 32,
+            size: i === 0 ? 4 : 2,
+            color: i === 0 ? '#fff9de' : '#ffe57f',
+            life: 0.22,
+            maxLife: 0.22,
+            gravity: 65,
+            glow: true,
+          });
+        }
         state.floatingTexts.push({
           x: proj.x,
           y: proj.y - 6,

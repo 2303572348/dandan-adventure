@@ -343,6 +343,69 @@ describe('《蛋蛋闯关记》v5.0 终极完全版全面测试', () => {
     expect(topSpeed).toBeLessThanOrEqual(PLAYER_SPEED + 68);
   });
 
+  it('木剑命中停顿时按一次攻击，恢复后接出一段连击', () => {
+    const state = startNewGame(0, false);
+    stepFrames(state, 20);
+    state.cat.assistCooldown = 30;
+    const target = state.enemies[0];
+    target.hp = 20;
+    target.x = state.player.x + state.player.w + 7;
+    target.y = state.player.y + state.player.h - target.h;
+    target.vx = 0;
+
+    const opening = stepFrames(state, 3, (frame) => emptyInput({ attackPressed: frame === 0 }));
+    expect(opening.hitEnemy).toBe(true);
+    expect(state.hitStopTimer).toBeGreaterThan(0);
+    const queued = stepGame(state, emptyInput({ attackPressed: true }), 1 / 60);
+    expect(queued.slash).toBeUndefined();
+    expect(stepFrames(state, 18).slash).toBe(true);
+    expect(state.player.meleeComboStep).toBe(2);
+    expect(stepFrames(state, 15).slashFinisher).toBeUndefined();
+    expect(state.player.meleeComboStep).toBe(2);
+  });
+
+  it('停顿结束才冲刺，并记住按下时的方向', () => {
+    const state = startNewGame(0, false);
+    state.enemies = [];
+    stepFrames(state, 20);
+    state.hitStopTimer = 0.14;
+    const queued = stepGame(state, emptyInput({ left: true, dashPressed: true }), 1 / 60);
+    expect(queued.dash).toBeUndefined();
+    const recovered = stepFrames(state, 10);
+    expect(recovered.dash).toBe(true);
+    expect(state.player.vx).toBeLessThan(0);
+  });
+
+  it('在地面冲刺收尾前按跳跃，冲刺一结束就跳', () => {
+    const state = startNewGame(0, false);
+    state.enemies = [];
+    stepFrames(state, 20);
+    const dash = stepGame(state, emptyInput({ dashPressed: true, right: true }), 1 / 60);
+    expect(dash.dash).toBe(true);
+    stepFrames(state, 5);
+    expect(state.player.dashTimer).toBeGreaterThan(0);
+    const queued = stepGame(state, emptyInput({ jumpPressed: true, jumpHeld: true }), 1 / 60);
+    expect(queued.jump).toBeUndefined();
+    expect(stepFrames(state, 7, () => emptyInput({ jumpHeld: true })).jump).toBe(true);
+    expect(state.player.vy).toBeLessThan(0);
+  });
+
+  it('过早按下的攻击和暂停前排队的攻击都不会延后触发', () => {
+    const state = startNewGame(0, false);
+    state.enemies = [];
+    stepFrames(state, 20);
+    state.player.attackCooldown = 0.4;
+    expect(stepGame(state, emptyInput({ attackPressed: true }), 1 / 60).slash).toBeUndefined();
+    expect(stepFrames(state, 28).slash).toBeUndefined();
+
+    state.player.attackCooldown = 0.1;
+    stepGame(state, emptyInput({ attackPressed: true }), 1 / 60);
+    stepGame(state, emptyInput({ pausePressed: true }), 1 / 60);
+    stepGame(state, emptyInput({ pausePressed: true }), 1 / 60);
+    expect(state.mode).toBe('playing');
+    expect(stepFrames(state, 12).slash).toBeUndefined();
+  });
+
   it('三段近战连击、空中 S+J 下劈弹跳、Shift 冲刺与 COMBO 计数器正常工作', () => {
     const state = startNewGame(0, false);
     stepFrames(state, 20);
