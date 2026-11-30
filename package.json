@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host",
-    "dev:mobile": "vite --host --port 5173",
+    "dev:mobile": "vite --host --port 5173 --mode mobile",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host",
     "test": "vitest run"
