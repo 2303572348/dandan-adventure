@@ -34,13 +34,23 @@ function mockCanvas() {
   return canvas;
 }
 
-async function setupGame(createState: (engine: typeof import('../src/game/gameEngine')) => GameState, mobile = false) {
+function mockButton() {
+  return Object.assign(new EventTarget(), { textContent: '', setAttribute: vi.fn() });
+}
+
+async function setupGame(
+  createState?: (engine: typeof import('../src/game/gameEngine')) => GameState,
+  mobile = false,
+  localStorage?: Pick<Storage, 'getItem' | 'setItem'>
+) {
   vi.resetModules();
   vi.stubEnv('VITE_ENABLE_MOBILE', String(mobile));
   const engine = await import('../src/game/gameEngine');
   const { GameRenderer } = await import('../src/art/renderer');
-  const state = createState(engine);
-  vi.spyOn(engine, 'createTitleState').mockReturnValue(state);
+  const biomeArt = await import('../src/art/biomeArt');
+  const drawBackground = vi.spyOn(biomeArt, 'drawBiomeBackground');
+  const createTitleState = vi.spyOn(engine, 'createTitleState');
+  if (createState) createTitleState.mockReturnValue(createState(engine));
   const step = vi.spyOn(engine, 'stepGame');
   const render = vi.spyOn(GameRenderer.prototype, 'render');
 
@@ -50,11 +60,18 @@ async function setupGame(createState: (engine: typeof import('../src/game/gameEn
     innerWidth: mobile ? 390 : HD_WIDTH,
     innerHeight: mobile ? 844 : HD_HEIGHT,
     matchMedia: () => ({ matches: mobile }),
+    localStorage,
   });
   const toggleQuickbarClass = vi.fn();
+  const shakeButton = mockButton();
+  const mobileShakeButton = mockButton();
+  const storageNotice = { textContent: '' };
   const elements: Record<string, unknown> = {
     'game-canvas': canvas,
     'mobile-quickbar': { classList: { toggle: toggleQuickbarClass } },
+    'shake-toggle': shakeButton,
+    'btn-mob-shake': mobileShakeButton,
+    'storage-notice': storageNotice,
   };
   const mockDocument = Object.assign(new EventTarget(), {
     hidden: false,
@@ -67,6 +84,7 @@ async function setupGame(createState: (engine: typeof import('../src/game/gameEn
   vi.stubGlobal('window', mockWindow);
   vi.stubGlobal('document', mockDocument);
   await import('../src/main');
+  const state = createTitleState.mock.results[0].value as GameState;
   let time = performance.now();
   const frame = () => requestFrame.mock.lastCall![0](time += 1000 / 60);
   const key = (code: string, repeat = false) => {
@@ -78,7 +96,10 @@ async function setupGame(createState: (engine: typeof import('../src/game/gameEn
     }));
   };
   const renderer = () => render.mock.contexts[0] as InstanceType<typeof GameRenderer>;
-  return { engine, state, frame, key, pointer, renderer, step, mockWindow, mockDocument, toggleQuickbarClass };
+  return {
+    engine, state, frame, key, pointer, renderer, step, mockWindow, mockDocument, toggleQuickbarClass,
+    drawBackground, shakeButton, mobileShakeButton, storageNotice,
+  };
 }
 
 async function runEndScreen(
@@ -146,9 +167,107 @@ function arrival(state: GameState) {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+});
+
+describe('Screen shake controls', () => {
+  it.each([false, true])('toggles the rendered camera offset and saves the choice (mobile = %s)', async (mobile) => {
+    const saved = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => { saved.set(key, value); },
+    };
+    const game = await setupGame(undefined, mobile, storage);
+    vi.spyOn(Math, 'random').mockReturnValue(0.875);
+    const { state, frame, drawBackground, shakeButton, mobileShakeButton } = game;
+    state.shakeTimer = 0.5;
+    state.shakeIntensity = 8;
+    frame();
+    if (mobile) expect(game.toggleQuickbarClass).toHaveBeenCalledWith('settings-visible', true);
+    expect(drawBackground.mock.lastCall?.[3]).toBe(Math.round(state.cameraX) + 6);
+    expect(drawBackground.mock.lastCall?.[5]).toBe(Math.round(state.cameraY) + 6);
+
+    (mobile ? mobileShakeButton : shakeButton).dispatchEvent(new Event('click'));
+    frame();
+    expect(drawBackground.mock.lastCall?.[3]).toBe(Math.round(state.cameraX));
+    expect(drawBackground.mock.lastCall?.[5]).toBe(Math.round(state.cameraY));
+    expect(state.shakeTimer).toBeGreaterThan(0);
+    expect(shakeButton.textContent).toBe('镜头震动：关');
+    expect(mobileShakeButton.setAttribute).toHaveBeenLastCalledWith('aria-pressed', 'false');
+    expect(Array.from(saved.values())).toEqual(['off']);
+
+    const reloaded = await setupGame(undefined, mobile, storage);
+    reloaded.frame();
+    expect(reloaded.shakeButton.textContent).toBe('镜头震动：关');
+    expect(reloaded.renderer().screenShakeEnabled).toBe(false);
+  });
+
+  it('keeps melee hitstop and hit audio when camera shake is off', async () => {
+    const game = await setupGame((engine) => engine.startNewGame(0, false));
+    const { SoundEngine } = await import('../src/audio/soundEngine');
+    const played = vi.spyOn(SoundEngine.prototype, 'playEvents');
+    vi.spyOn(Math, 'random').mockReturnValue(0.875);
+    const { state, frame, key, shakeButton, drawBackground } = game;
+    shakeButton.dispatchEvent(new Event('click'));
+
+    for (let i = 0; i < 20; i++) frame();
+    state.cat.assistCooldown = 30;
+    const enemy = state.enemies[0];
+    enemy.hp = 20;
+    enemy.x = state.player.x + state.player.w + 8;
+    enemy.y = state.player.y + state.player.h - enemy.h;
+    enemy.vx = 0;
+    key('KeyJ');
+    for (let i = 0; i < 20 && state.hitStopTimer === 0; i++) frame();
+
+    expect(state.hitStopTimer).toBeGreaterThan(0);
+    expect(played).toHaveBeenLastCalledWith(expect.objectContaining({ hitEnemy: true }));
+    expect(drawBackground.mock.lastCall?.[3]).toBe(Math.round(state.cameraX));
+    expect(drawBackground.mock.lastCall?.[5]).toBe(Math.round(state.cameraY));
+    const x = state.player.x;
+    key('KeyD');
+    frame();
+    expect(state.player.x).toBe(x);
+  });
+});
+
+describe('Storage notices', () => {
+  it('shows a startup fallback notice and keeps the unreadable original when play starts', async () => {
+    vi.useFakeTimers();
+    const storage = { getItem: vi.fn(() => '{broken'), setItem: vi.fn() };
+    const { state, storageNotice, key, frame } = await setupGame(undefined, false, storage);
+    expect(storageNotice.textContent).toContain('原存档已保留');
+    expect(state.player.coins).toBe(60);
+    key('Enter');
+    frame();
+    expect(state.mode).toBe('playing');
+    expect(storage.setItem).not.toHaveBeenCalled();
+  });
+
+  it('lets an error notice expire during repeated failures and shows it after the cooldown', async () => {
+    vi.useFakeTimers();
+    const storage = {
+      getItem: vi.fn(() => null),
+      setItem: vi.fn(() => { throw new DOMException('Full', 'QuotaExceededError'); }),
+    };
+    const { storageNotice, frame, key, state } = await setupGame(undefined, false, storage);
+    const { persistSaveData } = await import('../src/game/saveSystem');
+    key('Enter');
+    frame();
+    expect(state.mode).toBe('playing');
+    expect(storageNotice.textContent).toContain('存档保存失败');
+    for (let i = 0; i < 7; i++) {
+      vi.advanceTimersByTime(1000);
+      persistSaveData(state.saveData);
+    }
+    expect(storageNotice.textContent).toBe('');
+    vi.advanceTimersByTime(5000);
+    persistSaveData(state.saveData);
+    expect(storageNotice.textContent).toContain('存档保存失败');
+  });
 });
 
 describe('Return to homestead button', () => {

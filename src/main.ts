@@ -19,16 +19,44 @@ import {
   stepGame,
 } from './game/gameEngine';
 import { handleHomesteadButton } from './game/homestead';
+import {
+  loadScreenShakeEnabled,
+  persistScreenShakeEnabled,
+  setStorageFailureHandler,
+  type StorageFailure,
+} from './game/saveSystem';
 import { GameAudioEvents, HD_HEIGHT, HD_WIDTH, Rect } from './game/types';
 import { InputManager } from './input/inputManager';
 import { TouchControlsController } from './input/touchControls';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
+const controlsBar = document.getElementById('controls-bar');
 const soundBtn = document.getElementById('sound-toggle') as HTMLButtonElement | null;
 const fsBtn = document.getElementById('fullscreen-toggle') as HTMLButtonElement | null;
 const mobileBtn = document.getElementById('mobile-toggle') as HTMLButtonElement | null;
 const mobMuteBtn = document.getElementById('btn-mob-mute') as HTMLButtonElement | null;
+const shakeButtons = [document.getElementById('shake-toggle'), document.getElementById('btn-mob-shake')];
+const storageNotice = document.getElementById('storage-notice');
+
+const STORAGE_MESSAGES: Record<StorageFailure, string> = {
+  'save-read': '存档读取失败，请检查浏览器的存储权限。本次进度仅在当前页面有效。',
+  'save-corrupt': '存档已损坏，原存档已保留。本次将从默认进度开始，且不会保存。',
+  'save-write': '存档保存失败，请检查浏览器存储空间或隐私模式。',
+  'shake-write': '镜头震动设置保存失败，本次仍会生效。',
+};
+const lastStorageNotice = new Map<StorageFailure, number>();
+let hideStorageNotice: ReturnType<typeof setTimeout> | undefined;
+
+setStorageFailureHandler((failure) => {
+  if (!storageNotice) return;
+  const now = performance.now();
+  if (now - (lastStorageNotice.get(failure) ?? -Infinity) < 12_000) return;
+  lastStorageNotice.set(failure, now);
+  clearTimeout(hideStorageNotice);
+  storageNotice.textContent = STORAGE_MESSAGES[failure];
+  hideStorageNotice = setTimeout(() => { storageNotice.textContent = ''; }, 7_000);
+});
 
 let currentDpr = 1;
 
@@ -39,7 +67,26 @@ function pointInRect(x: number, y: number, r: Rect): boolean {
 const input = new InputManager(canvas);
 const sound = new SoundEngine();
 const renderer = new GameRenderer();
+renderer.screenShakeEnabled = loadScreenShakeEnabled();
 const state = createTitleState();
+
+function updateShakeButtons(): void {
+  const enabled = renderer.screenShakeEnabled;
+  for (const button of shakeButtons) {
+    if (!button) continue;
+    button.textContent = `镜头震动：${enabled ? '开' : '关'}`;
+    button.setAttribute('aria-pressed', String(enabled));
+  }
+}
+
+for (const button of shakeButtons) {
+  button?.addEventListener('click', () => {
+    renderer.screenShakeEnabled = !renderer.screenShakeEnabled;
+    updateShakeButtons();
+    persistScreenShakeEnabled(renderer.screenShakeEnabled);
+  });
+}
+updateShakeButtons();
 
 function updateSoundButtonLabel(): void {
   const muted = sound.isMuted();
@@ -91,10 +138,12 @@ document.addEventListener('visibilitychange', () => {
 function fitCanvasSize(): void {
   const mobile = touchControls?.isEnabled() ?? false;
   const isPortrait = window.innerHeight > window.innerWidth;
-  const padX = mobile ? (isPortrait ? 16 : 8) : 28;
-  const padY = mobile ? (isPortrait ? 250 : 10) : 68;
-  const maxW = Math.max(300, window.innerWidth - padX);
-  const maxH = Math.max(180, window.innerHeight - padY);
+  const padX = mobile ? (isPortrait ? 16 : 8) : 38;
+  // The desktop toolbar wraps on small windows. Leave space for all its rows,
+  // the frame, the shell padding and the gap between the frame and toolbar.
+  const padY = mobile ? (isPortrait ? 250 : 10) : Math.max(68, (controlsBar?.offsetHeight ?? 0) + 46);
+  const maxW = Math.max(mobile ? 300 : 1, window.innerWidth - padX);
+  const maxH = Math.max(mobile ? 180 : 1, window.innerHeight - padY);
   const scale = Math.min(maxW / HD_WIDTH, maxH / HD_HEIGHT);
   const cssW = Math.round(HD_WIDTH * scale);
   const cssH = Math.round(HD_HEIGHT * scale);
@@ -106,7 +155,6 @@ function fitCanvasSize(): void {
   canvas.style.height = `${cssH}px`;
 }
 
-fitCanvasSize();
 window.addEventListener('resize', fitCanvasSize);
 window.addEventListener('orientationchange', () => window.setTimeout(fitCanvasSize, 120));
 document.addEventListener('fullscreenchange', () => {
@@ -135,6 +183,8 @@ if (mobileBtn && touchControls) {
 }
 
 fsBtn?.addEventListener('click', toggleFullscreen);
+fitCanvasSize();
+void document.fonts?.ready.then(fitCanvasSize);
 
 let lastTime = performance.now();
 

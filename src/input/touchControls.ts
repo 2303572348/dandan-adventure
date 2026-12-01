@@ -76,6 +76,7 @@ export class TouchControlsController {
     this.updateLayoutClasses();
     this.overlay?.classList.remove('active');
     this.utilityBar?.classList.remove('active');
+    this.utilityBar?.classList.remove('settings-visible');
     this.ultBtn?.classList.remove('ult-ready');
     this.rotateHint?.classList.remove('dismissed');
   }
@@ -300,6 +301,7 @@ export class TouchControlsController {
       state.dialogueQueue.length === 0;
 
     this.overlay?.classList.toggle('active', showGamepad);
+    this.utilityBar?.classList.toggle('settings-visible', this.enabled && (state.mode === 'title' || state.mode === 'paused'));
     this.utilityBar?.classList.toggle('active', showQuickbar);
 
     if (!showGamepad) {

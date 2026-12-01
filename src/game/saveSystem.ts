@@ -1,3 +1,4 @@
+import { ALL_CLUE_IDS } from './story';
 import {
   AchievementId,
   BgmTrackId,
@@ -11,6 +12,16 @@ import {
 } from './types';
 
 const SAVE_STORAGE_KEY = 'dandan_adventure_save_v5';
+const SCREEN_SHAKE_STORAGE_KEY = 'dandan_adventure_screen_shake';
+
+export type StorageFailure = 'save-read' | 'save-corrupt' | 'save-write' | 'shake-write';
+
+let onStorageFailure: ((failure: StorageFailure) => void) | undefined;
+const temporarySaves = new WeakSet<SaveData>();
+
+export function setStorageFailureHandler(handler?: (failure: StorageFailure) => void): void {
+  onStorageFailure = handler;
+}
 
 export const ALL_WEAPONS: WeaponKind[] = [
   'sword',
@@ -277,44 +288,98 @@ export function createDefaultSaveData(): SaveData {
   };
 }
 
-function getStorage(): Storage | null {
+function getStorage(): Storage | undefined {
+  return typeof window === 'undefined' ? undefined : window.localStorage;
+}
+
+export function loadScreenShakeEnabled(): boolean {
   try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      return window.localStorage;
-    }
+    return getStorage()?.getItem(SCREEN_SHAKE_STORAGE_KEY) !== 'off';
   } catch {
-    return null;
+    // Progress loading reports blocked storage. The preference can use its default.
+    return true;
   }
-  return null;
+}
+
+export function persistScreenShakeEnabled(enabled: boolean): void {
+  try {
+    getStorage()?.setItem(SCREEN_SHAKE_STORAGE_KEY, enabled ? 'on' : 'off');
+  } catch {
+    onStorageFailure?.('shake-write');
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isValidSave(save: SaveData): boolean {
+  const isCostume = (id: JettCostume) => JETT_COSTUMES.some((costume) => costume.id === id);
+  return [save.version, save.coins, save.highScore, save.jettAffinityXp].every(Number.isFinite)
+    && [save.xiaoJingRescued, save.boughtTotem, save.boughtBento].every((value) => typeof value === 'boolean')
+    && Array.isArray(save.clues) && save.clues.every((clue) => ALL_CLUE_IDS.includes(clue))
+    && Array.isArray(save.unlockedWeapons) && save.unlockedWeapons.every((weapon) => ALL_WEAPONS.includes(weapon))
+    && ALL_WEAPONS.every((weapon) => [1, 2, 3].includes(save.weaponLevels[weapon]))
+    && Array.isArray(save.loadout) && save.loadout.length === 2 && ALL_WEAPONS.includes(save.loadout[0])
+    && (save.loadout[1] === null || ALL_WEAPONS.includes(save.loadout[1]))
+    && (save.activeSlot === 0 || save.activeSlot === 1)
+    && Array.isArray(save.unlockedCostumes) && save.unlockedCostumes.every(isCostume)
+    && isCostume(save.equippedCostume)
+    && typeof save.equippedUltimate === 'string' && Object.hasOwn(JETT_ULTIMATES, save.equippedUltimate)
+    && JUKEBOX_TRACKS.some((track) => track.id === save.jukeboxTrack)
+    && Array.isArray(save.unlockedAchievements)
+    && save.unlockedAchievements.every((id) => ACHIEVEMENTS.some((achievement) => achievement.id === id))
+    && typeof save.stats.bossRushNoHit === 'boolean'
+    && (save.stats.bossRushBestTime === null || Number.isFinite(save.stats.bossRushBestTime))
+    && [save.stats.totalHugs, save.stats.bestCombo, save.stats.totalKills, save.stats.ultimatesUsed,
+      save.stats.xiaoJingScolds, save.stats.stagesCleared, save.stats.bossesDefeated].every(Number.isFinite);
+}
+
+function keepTemporarySave(save: SaveData, failure: 'save-read' | 'save-corrupt'): SaveData {
+  // Keep the original slot intact when the player continues with a temporary save.
+  temporarySaves.add(save);
+  onStorageFailure?.(failure);
+  return save;
 }
 
 export function loadSaveData(): SaveData {
   const def = createDefaultSaveData();
-  const storage = getStorage();
-  if (!storage) return def;
+  let raw: string | null | undefined;
   try {
-    const raw = storage.getItem(SAVE_STORAGE_KEY);
-    if (!raw) return def;
-    const parsed = JSON.parse(raw) as Partial<SaveData>;
-    return {
-      ...def,
-      ...parsed,
-      clues: Array.isArray(parsed.clues) ? parsed.clues : def.clues,
-      weaponLevels: { ...def.weaponLevels, ...(parsed.weaponLevels ?? {}) },
-      stats: { ...def.stats, ...(parsed.stats ?? {}) },
-    };
+    raw = getStorage()?.getItem(SAVE_STORAGE_KEY);
   } catch {
-    return def;
+    return keepTemporarySave(def, 'save-read');
   }
+  if (raw == null) return def;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return keepTemporarySave(def, 'save-corrupt');
+  }
+  if (!isRecord(parsed)
+    || ('weaponLevels' in parsed && !isRecord(parsed.weaponLevels))
+    || ('stats' in parsed && !isRecord(parsed.stats))) {
+    return keepTemporarySave(def, 'save-corrupt');
+  }
+
+  const partial = parsed as Partial<SaveData>;
+  const save: SaveData = {
+    ...def,
+    ...partial,
+    weaponLevels: { ...def.weaponLevels, ...partial.weaponLevels },
+    stats: { ...def.stats, ...partial.stats },
+  };
+  return isValidSave(save) ? save : keepTemporarySave(def, 'save-corrupt');
 }
 
 export function persistSaveData(save: SaveData): void {
-  const storage = getStorage();
-  if (!storage) return;
+  if (temporarySaves.has(save)) return;
   try {
-    storage.setItem(SAVE_STORAGE_KEY, JSON.stringify(save));
+    getStorage()?.setItem(SAVE_STORAGE_KEY, JSON.stringify(save));
   } catch {
-    // Ignore quota / privacy mode storage errors cleanly
+    onStorageFailure?.('save-write');
   }
 }
 

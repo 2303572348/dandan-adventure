@@ -162,6 +162,7 @@ export class GameRenderer {
     burstTime: -Infinity, burstX: 0, burstY: 0, landed: false, strength: 0,
   };
   public interactiveButtons: UIButton[] = [];
+  public screenShakeEnabled = true;
 
   constructor() {
     this.atlas = getSpriteAtlas();
@@ -176,7 +177,7 @@ export class GameRenderer {
 
     let shakeX = 0;
     let shakeY = 0;
-    if (state.shakeTimer > 0) {
+    if (this.screenShakeEnabled && state.shakeTimer > 0) {
       const mag = state.shakeIntensity * Math.min(1, state.shakeTimer * 6);
       shakeX = Math.round((Math.random() - 0.5) * 2 * mag);
       shakeY = Math.round((Math.random() - 0.5) * 2 * mag);
