@@ -1,3 +1,4 @@
+import { getAdventureCheckpoint } from './levels';
 import { ALL_CLUE_IDS } from './story';
 import {
   AchievementId,
@@ -371,7 +372,12 @@ export function loadSaveData(): SaveData {
     weaponLevels: { ...def.weaponLevels, ...partial.weaponLevels },
     stats: { ...def.stats, ...partial.stats },
   };
-  return isValidSave(save) ? save : keepTemporarySave(def, 'save-corrupt');
+  if (!isValidSave(save)) return keepTemporarySave(def, 'save-corrupt');
+  if (save.campfireCheckpoint !== undefined && !getAdventureCheckpoint(save)) {
+    delete save.campfireCheckpoint;
+    persistSaveData(save);
+  }
+  return save;
 }
 
 export function persistSaveData(save: SaveData): void {

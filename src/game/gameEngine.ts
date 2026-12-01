@@ -20,7 +20,7 @@ import {
   updateHomesteadAmbient,
   XIAO_JING_CHATTER_LINES,
 } from './homestead';
-import { ALL_LEVELS, getAdventureResumeIndex, getLevelDefinition } from './levels';
+import { ALL_LEVELS, getAdventureCheckpoint, getAdventureResumeIndex, getLevelDefinition } from './levels';
 import {
   canRescueXiaoJing,
   equipFromPedestal,
@@ -59,7 +59,9 @@ import {
   VICTORY_REUNION_DIALOGUE,
 } from './story';
 import {
+  AdventureCheckpoint,
   ATTACK_BUFFER_TIME,
+  CheckpointCampfire,
   COYOTE_TIME,
   DASH_BUFFER_TIME,
   DASH_COOLDOWN,
@@ -88,6 +90,8 @@ import {
   WORLD_VIEW_W,
 } from './types';
 
+const CHECKPOINT_SPAWN_Y_OFFSET = -4;
+
 export function extractProgress(state: GameState): PersistentProgress {
   syncStateToSave(state);
   return {
@@ -107,14 +111,12 @@ export function extractProgress(state: GameState): PersistentProgress {
 }
 
 function createPlayerAtSpawn(
-  spawnTileX: number,
-  spawnTileY: number,
+  x: number,
+  y: number,
   save: SaveData,
   carry?: PersistentProgress,
   applyShopSupplies = false
 ): PlayerState {
-  const x = spawnTileX * TILE_SIZE;
-  const y = spawnTileY * TILE_SIZE;
   const blessings = carry?.blessings ? [...carry.blessings] : [];
   const maxHp = 10 + (blessings.includes('iron_shell') ? 2 : 0);
 
@@ -232,12 +234,14 @@ function buildStateFromLevel(
     isHomestead?: boolean;
     isBossRush?: boolean;
     applyShopSupplies?: boolean;
+    checkpoint?: AdventureCheckpoint;
   }
 ): GameState {
+  const checkpoint = opts?.checkpoint;
   const tiles: TileType[][] = level.tiles.map((row) => [...row]);
   const player = createPlayerAtSpawn(
-    level.spawnTile.x,
-    level.spawnTile.y,
+    (checkpoint?.tileX ?? level.spawnTile.x) * TILE_SIZE,
+    (checkpoint?.tileY ?? level.spawnTile.y) * TILE_SIZE + (checkpoint ? CHECKPOINT_SPAWN_Y_OFFSET : 0),
     save,
     carry,
     opts?.applyShopSupplies ?? false
@@ -358,7 +362,7 @@ function buildStateFromLevel(
     id: nextEntityId++,
     tileX: cp.x,
     tileY: cp.y,
-    lit: Boolean(opts?.isHomestead),
+    lit: Boolean(opts?.isHomestead) || (cp.x === checkpoint?.tileX && cp.y === checkpoint?.tileY),
   }));
 
   const tutorials = (level.tutorials ?? []).map((t) => ({ ...t, triggered: false }));
@@ -378,7 +382,7 @@ function buildStateFromLevel(
 
   const isHomestead = Boolean(opts?.isHomestead);
 
-  return {
+  const state: GameState = {
     mode,
     isHomestead,
     isBossRush: Boolean(opts?.isBossRush),
@@ -415,7 +419,7 @@ function buildStateFromLevel(
     switches,
     breakables,
     checkpoints,
-    lastCheckpointId: null,
+    lastCheckpointId: checkpoints.find((cp) => cp.lit && !isHomestead)?.id ?? null,
     checkpointHealTimer: 0,
     tutorials,
     particles: [],
@@ -430,7 +434,9 @@ function buildStateFromLevel(
     elapsedTime: 0,
     stageBannerTimer: mode === 'playing' && !opts?.isBossRush ? 2.2 : 0,
     stageClearTimer: 0,
-    sealUnlocked: !level.hasBoss || Boolean(opts?.isBossRush),
+    sealUnlocked: !level.hasBoss || Boolean(opts?.isBossRush) ||
+      (checkpoint !== undefined && level.sealPedestalTileX !== undefined &&
+        checkpoint.tileX > level.sealPedestalTileX),
     bossTriggered: false,
     bossMushroomRespawnTimer: 11,
     xiaoJingRescueReady: false,
@@ -450,6 +456,8 @@ function buildStateFromLevel(
     dialoguePostAction: 'none',
     nextEntityId,
   };
+  if (checkpoint) updateCamera(state, Infinity);
+  return state;
 }
 
 export function createGameState(
@@ -459,6 +467,7 @@ export function createGameState(
   playIntroDialogue = true
 ): GameState {
   const save = carry?.saveData ?? loadSaveData();
+  if (mode === 'playing') delete save.campfireCheckpoint;
   const level = getLevelDefinition(levelIndex);
   return buildStateFromLevel(level, mode, save, carry, {
     playIntroDialogue,
@@ -467,9 +476,23 @@ export function createGameState(
 }
 
 export function createTitleState(save = loadSaveData()): GameState {
-  const levelIndex = getAdventureResumeIndex(save.clues, save.xiaoJingRescued) ?? 0;
+  const levelIndex = getAdventureCheckpoint(save)?.levelIndex ??
+    getAdventureResumeIndex(save.clues, save.xiaoJingRescued) ?? 0;
   return buildStateFromLevel(getLevelDefinition(levelIndex), 'title', save, undefined, {
     playIntroDialogue: false,
+  });
+}
+
+export function startSelectedTitleLevel(state: GameState): GameState {
+  const carry = extractProgress(state);
+  const { saveData: save } = state;
+  const checkpoint = getAdventureCheckpoint(save);
+  if (checkpoint?.levelIndex !== state.selectedTitleLevel) {
+    return startNewGame(state.selectedTitleLevel, true, carry);
+  }
+  return buildStateFromLevel(getLevelDefinition(checkpoint.levelIndex), 'playing', save, carry, {
+    checkpoint,
+    applyShopSupplies: true,
   });
 }
 
@@ -506,6 +529,7 @@ export function startBossRush(
   audio: GameAudioEvents = {}
 ): GameState {
   const save = carry?.saveData ?? loadSaveData();
+  delete save.campfireCheckpoint;
   const level = buildBossRushLevel();
   const state = buildStateFromLevel(level, 'playing', save, carry, {
     playIntroDialogue: false,
@@ -529,7 +553,7 @@ export function advanceToNextLevel(prev: GameState): GameState {
   if (nextIndex >= ALL_LEVELS.length) {
     return { ...prev, mode: 'victory' };
   }
-  return createGameState(nextIndex, 'playing', extractProgress(prev), true);
+  return startNewGame(nextIndex, true, extractProgress(prev));
 }
 
 export function respawnAtCheckpoint(state: GameState): void {
@@ -539,7 +563,7 @@ export function respawnAtCheckpoint(state: GameState): void {
   if (!cp) return;
 
   const cpX = cp.tileX * TILE_SIZE;
-  const cpY = cp.tileY * TILE_SIZE - 4;
+  const cpY = cp.tileY * TILE_SIZE + CHECKPOINT_SPAWN_Y_OFFSET;
 
   state.mode = 'playing';
   state.player.x = cpX;
@@ -602,6 +626,7 @@ export function respawnAtCheckpoint(state: GameState): void {
 function updateCheckpoints(state: GameState, dt: number, audio: GameAudioEvents): void {
   const { player } = state;
   const arenaStart = state.level.bossArenaStartTileX;
+  let activeCheckpoint: CheckpointCampfire | undefined;
   let restingNearLit = false;
 
   for (const cp of state.checkpoints) {
@@ -614,7 +639,7 @@ function updateCheckpoints(state: GameState, dt: number, audio: GameAudioEvents)
 
     if (!cp.lit && (dist < 34 || atBossEntrance)) {
       cp.lit = true;
-      state.lastCheckpointId = cp.id;
+      activeCheckpoint = cp;
       audio.checkpointLit = true;
       player.hp = atBossEntrance && state.level.stageBossKind === 'boss_slime'
         ? player.maxHp : Math.min(player.maxHp, player.hp + 2);
@@ -643,10 +668,22 @@ function updateCheckpoints(state: GameState, dt: number, audio: GameAudioEvents)
         });
       }
     } else if (cp.lit && dist < 54) {
-      state.lastCheckpointId = cp.id;
+      activeCheckpoint = cp;
       if (!state.bossTriggered && player.idleTime >= 1.8 && player.hp < player.maxHp) {
         restingNearLit = true;
       }
+    }
+  }
+
+  if (activeCheckpoint && activeCheckpoint.id !== state.lastCheckpointId) {
+    state.lastCheckpointId = activeCheckpoint.id;
+    if (!state.isHomestead && !state.isBossRush) {
+      state.saveData.campfireCheckpoint = {
+        levelIndex: state.levelIndex,
+        tileX: activeCheckpoint.tileX,
+        tileY: activeCheckpoint.tileY,
+      };
+      syncStateToSave(state);
     }
   }
 
@@ -682,6 +719,9 @@ function updateClues(state: GameState, dt: number, audio: GameAudioEvents): void
     if (!rectsOverlap(player, clue)) continue;
 
     clue.collected = true;
+    const stageCleared = !state.level.hasBoss;
+    const hadCheckpoint = stageCleared && state.saveData.campfireCheckpoint !== undefined;
+    if (stageCleared) delete state.saveData.campfireCheckpoint;
 
     if (!player.clues.includes(clue.clueId)) {
       player.clues.push(clue.clueId);
@@ -689,6 +729,8 @@ function updateClues(state: GameState, dt: number, audio: GameAudioEvents): void
       player.coins += bonusCoins;
       state.saveData.stats.stagesCleared += 1;
       evaluateAchievements(state, audio);
+    } else if (hadCheckpoint) {
+      persistSaveData(state.saveData);
     }
     player.score += 250;
     audio.clueFound = true;
@@ -714,7 +756,7 @@ function updateClues(state: GameState, dt: number, audio: GameAudioEvents): void
 
     state.dialogueQueue.push(...CLUE_DIALOGUE[clue.clueId]);
     state.dialogueCharCount = 0;
-    if (!state.level.hasBoss) {
+    if (stageCleared) {
       state.dialoguePostAction = 'stage_clear';
     }
   }
@@ -751,6 +793,7 @@ function handleInteractKey(state: GameState, audio: GameAudioEvents): void {
     state.dialogueCharCount = 0;
     state.dialoguePostAction = 'victory';
     audio.rescueXiaoJing = true;
+    delete state.saveData.campfireCheckpoint;
     evaluateAchievements(state, audio);
     return;
   }
@@ -1432,8 +1475,7 @@ export function stepGame(
     updateCamera(state, dt);
 
     if (input.confirmPressed || input.jumpPressed) {
-      const carry = extractProgress(state);
-      const fresh = startNewGame(state.selectedTitleLevel, true, carry);
+      const fresh = startSelectedTitleLevel(state);
       Object.assign(state, fresh);
       audio.jump = true;
     }

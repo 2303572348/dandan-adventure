@@ -16,6 +16,7 @@ import {
   pauseOnFocusLoss,
   startBossRush,
   startNewGame,
+  startSelectedTitleLevel,
   stepGame,
 } from './game/gameEngine';
 import { handleHomesteadButton } from './game/homestead';
@@ -261,8 +262,7 @@ function frame(now: number): void {
       }
     }
     if (!clickedCard && pointInRect(click.x, click.y, TITLE_START_BTN)) {
-      const carry = extractProgress(state);
-      const fresh = startNewGame(state.selectedTitleLevel, true, carry);
+      const fresh = startSelectedTitleLevel(state);
       Object.assign(state, fresh);
       snapshot.confirmPressed = false;
       snapshot.attackPressed = false;

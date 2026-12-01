@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyBlessingChoice } from '../src/game/blessings';
 import { BOSS_RUSH_WAVES, spawnBossRushWave } from '../src/game/bossRush';
 import { damageEnemy, damagePlayer, getActiveWeapon } from '../src/game/combat';
@@ -14,9 +14,9 @@ import {
 } from '../src/game/gameEngine';
 import { handleHomesteadButton } from '../src/game/homestead';
 import { ALL_LEVELS } from '../src/game/levels';
-import { createDefaultSaveData } from '../src/game/saveSystem';
+import { createDefaultSaveData, loadSaveData, persistSaveData } from '../src/game/saveSystem';
 import { ALL_CLUE_IDS } from '../src/game/story';
-import { EnemyState, GameAudioEvents, InputSnapshot, PLAYER_SPEED, TILE_SIZE, TileType } from '../src/game/types';
+import { EnemyState, GameAudioEvents, InputSnapshot, PLAYER_SPEED, TILE_SIZE, TileType, WORLD_VIEW_H, WORLD_VIEW_W } from '../src/game/types';
 
 function emptyInput(overrides: Partial<InputSnapshot> = {}): InputSnapshot {
   return {
@@ -55,6 +55,168 @@ function stepFrames(
   }
   return combined;
 }
+
+describe('篝火检查点跨局续玩', () => {
+  const storageKey = 'dandan_adventure_save_v5';
+  let storage: Map<string, string>;
+  const setItem = vi.fn((key: string, value: string) => storage.set(key, value));
+
+  beforeEach(() => {
+    storage = new Map();
+    setItem.mockClear();
+    vi.stubGlobal('window', { localStorage: { getItem: (key: string) => storage.get(key), setItem } });
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  function lightCampfire(state: ReturnType<typeof startNewGame>, index: number) {
+    const cp = state.checkpoints[index];
+    state.player.x = cp.tileX * TILE_SIZE;
+    state.player.y = cp.tileY * TILE_SIZE - 4;
+    const events = stepFrames(state, 1);
+    expect(events.checkpointLit).toBe(true);
+    return { levelIndex: state.levelIndex, tileX: cp.tileX, tileY: cp.tileY };
+  }
+
+  function continueFromTitle(state = createTitleState()) {
+    stepFrames(state, 1, () => emptyInput({ confirmPressed: true }));
+    return state;
+  }
+
+  it('旧版存档从线索决定的关卡起点继续', () => {
+    const oldSave = createDefaultSaveData();
+    oldSave.clues = ['straw_hat'];
+    oldSave.coins = 123;
+    persistSaveData(oldSave);
+    setItem.mockClear();
+
+    expect(loadSaveData()).toEqual(oldSave);
+    expect(setItem).not.toHaveBeenCalled();
+    const state = continueFromTitle();
+    expect(state.levelIndex).toBe(1);
+    expect(state.lastCheckpointId).toBeNull();
+    expect(state.player.x).toBe(state.level.spawnTile.x * TILE_SIZE);
+    expect(state.player.coins).toBe(123);
+  });
+
+  it('保存最近激活的篝火，刷新后恢复玩家、小猫和相机', () => {
+    const playing = startNewGame(2, false);
+    const first = lightCampfire(playing, 0);
+    expect(loadSaveData().campfireCheckpoint).toEqual(first);
+    playing.player.hp = 3;
+    const checkpoint = lightCampfire(playing, 1);
+    expect(loadSaveData().campfireCheckpoint).toEqual(checkpoint);
+    setItem.mockClear();
+    stepFrames(playing, 2);
+    expect(setItem).not.toHaveBeenCalled();
+
+    const resumed = continueFromTitle();
+    expect(resumed.levelIndex).toBe(2);
+    expect(resumed.player).toMatchObject({
+      x: checkpoint.tileX * TILE_SIZE,
+      y: checkpoint.tileY * TILE_SIZE - 4,
+      vx: 0, vy: 0, facing: 1, hp: resumed.player.maxHp,
+    });
+    expect(resumed.cat.x).toBeLessThan(resumed.player.x);
+    expect(resumed.cameraX).toBeGreaterThan(0);
+    expect(resumed.player.x - resumed.cameraX).toBeLessThan(WORLD_VIEW_W);
+    expect(resumed.player.y - resumed.cameraY).toBeLessThan(WORLD_VIEW_H);
+    expect(resumed.checkpoints.filter((cp) => cp.lit)).toEqual([resumed.checkpoints[1]]);
+    expect(resumed.lastCheckpointId).toBe(resumed.checkpoints[1].id);
+    expect(resumed.dialogueQueue).toHaveLength(0);
+    expect(resumed.bossTriggered).toBe(false);
+
+    resumed.mode = 'gameover';
+    resumed.player.hp = 0;
+    resumed.player.x += 100;
+    stepFrames(resumed, 1, () => emptyInput({ confirmPressed: true }));
+    expect(resumed.mode).toBe('playing');
+    expect(resumed.player.hp).toBe(resumed.player.maxHp);
+    expect(resumed.player.x).toBe(checkpoint.tileX * TILE_SIZE);
+    expect(loadSaveData().campfireCheckpoint).toEqual(checkpoint);
+  });
+
+  it('越过终关封印后的篝火可以重新进入 Boss 战，救回小井时清除检查点', () => {
+    const state = startNewGame(5, false);
+    state.player.clues = [...ALL_CLUE_IDS];
+    state.sealUnlocked = true;
+    const checkpoint = lightCampfire(state, 2);
+    expect(loadSaveData().campfireCheckpoint).toEqual(checkpoint);
+
+    const resumed = continueFromTitle();
+    expect(resumed.sealUnlocked).toBe(true);
+    expect(resumed.bossTriggered).toBe(false);
+    stepFrames(resumed, 2);
+    expect(resumed.player.x).toBe(checkpoint.tileX * TILE_SIZE);
+    resumed.player.x = (resumed.level.bossArenaStartTileX! + 2) * TILE_SIZE;
+    expect(stepFrames(resumed, 1).bossIntro).toBe(true);
+
+    resumed.xiaoJingRescueReady = true;
+    resumed.bossTriggered = false;
+    resumed.player.x = resumed.xiaoJingPos!.x;
+    resumed.player.y = resumed.xiaoJingPos!.y;
+    expect(stepFrames(resumed, 1, () => emptyInput({ interactPressed: true })).rescueXiaoJing).toBe(true);
+    expect(loadSaveData().xiaoJingRescued).toBe(true);
+    expect(loadSaveData().campfireCheckpoint).toBeUndefined();
+  });
+
+  it.each([false, true])('收集过关线索后立即清除检查点（重玩：%s）', (replay) => {
+    const state = startNewGame(0, false);
+    if (replay) state.player.clues.push('straw_hat');
+    lightCampfire(state, 0);
+    state.enemies.find((enemy) => enemy.kind === state.level.stageBossKind)!.alive = false;
+    state.player.x = state.cluesOnMap[0].x;
+    state.player.y = state.cluesOnMap[0].y;
+    expect(stepFrames(state, 1).clueFound).toBe(true);
+    expect(state.dialoguePostAction).toBe('stage_clear');
+    expect(loadSaveData().campfireCheckpoint).toBeUndefined();
+    expect(createTitleState().selectedTitleLevel).toBe(1);
+  });
+
+  it.each(['title', 'homestead', 'boss rush', 'restart'] as const)('从 %s 开始新一局会清除旧检查点', (entry) => {
+    const playing = startNewGame(2, false);
+    const checkpoint = lightCampfire(playing, 0);
+    let fresh;
+    if (entry === 'title') {
+      const title = createTitleState();
+      stepFrames(title, 1, () => emptyInput({ selectLevelIndex: 3, confirmPressed: true }));
+      expect(title.levelIndex).toBe(3);
+      fresh = title;
+    } else if (entry === 'homestead') {
+      const home = enterHomestead(extractProgress(playing));
+      expect(loadSaveData().campfireCheckpoint).toEqual(checkpoint);
+      fresh = startNewGame(2, false, extractProgress(home));
+    } else if (entry === 'boss rush') {
+      fresh = startBossRush(extractProgress(playing));
+    } else {
+      playing.mode = 'gameover';
+      stepFrames(playing, 1, () => emptyInput({ restartPressed: true }));
+      fresh = playing;
+    }
+    expect(fresh.player.x).toBe(fresh.level.spawnTile.x * TILE_SIZE);
+    expect(fresh.lastCheckpointId).toBeNull();
+    expect(loadSaveData().campfireCheckpoint).toBeUndefined();
+  });
+
+  it.each([
+    { levelIndex: 99, tileX: 84, tileY: 15 },
+    { levelIndex: 2, tileX: -20, tileY: 15 },
+    { levelIndex: 2, tileX: 84, tileY: 14 },
+    { levelIndex: 2, tileX: '84', tileY: 15 },
+    { levelIndex: 5, tileX: 190, tileY: 15 },
+    null,
+  ])('清理无效篝火 %j 并退回关卡起点', (campfireCheckpoint) => {
+    storage.set(storageKey, JSON.stringify({
+      ...createDefaultSaveData(),
+      clues: ['straw_hat'],
+      campfireCheckpoint,
+    }));
+    const resumed = continueFromTitle();
+    expect(resumed.levelIndex).toBe(1);
+    expect(resumed.player.x).toBe(resumed.level.spawnTile.x * TILE_SIZE);
+    expect(JSON.parse(storage.get(storageKey)!).campfireCheckpoint).toBeUndefined();
+  });
+});
 
 describe('《蛋蛋闯关记》v5.0 终极完全版全面测试', () => {
   it('具备 6 个独立关卡（每关至少 2 处篝火和 1 条线索），并支持跨关自由选关保留进度', () => {

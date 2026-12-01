@@ -39,7 +39,7 @@ import { getSpriteAtlas, SpriteAtlas } from './sprites';
 import { BLESSING_MAP, hasBlessing } from '../game/blessings';
 import { getActiveWeapon, isBossKind } from '../game/combat';
 import { findNearbyHomesteadStation } from '../game/homestead';
-import { ALL_LEVELS, getAdventureResumeIndex } from '../game/levels';
+import { ALL_LEVELS, getAdventureCheckpoint, getAdventureResumeIndex } from '../game/levels';
 import { canRescueXiaoJing, findNearbyMailbox, isStageClueLocked } from '../game/mechanics';
 import { MUSHROOM_INFO } from '../game/mushroomSystem';
 import { getTileAt, isOneWayTile, isSolidTile } from '../game/physics';
@@ -2708,8 +2708,9 @@ export class GameRenderer {
 
   private drawOverlaysHD(ctx: CanvasRenderingContext2D, state: GameState, t: number, touchMode: boolean): void {
     if (state.mode === 'title') {
-      const resumeIndex = state.player.clues.length > 0
-        ? getAdventureResumeIndex(state.player.clues, state.saveData.xiaoJingRescued) : null;
+      const checkpoint = getAdventureCheckpoint(state.saveData);
+      const resumeIndex = checkpoint?.levelIndex ?? (state.player.clues.length > 0
+        ? getAdventureResumeIndex(state.player.clues, state.saveData.xiaoJingRescued) : null);
       ctx.save();
       for (let band = 0; band < 8; band++) {
         ctx.globalAlpha = 0.31 * (1 - band / 8);
@@ -2787,7 +2788,8 @@ export class GameRenderer {
         );
         drawPixelText(
           ctx,
-          idx === resumeIndex ? '从本关起点继续' : lvl.hasBoss && state.saveData.xiaoJingRescued
+          idx === checkpoint?.levelIndex ? '从篝火继续' : idx === resumeIndex
+            ? '从本关起点继续' : lvl.hasBoss && state.saveData.xiaoJingRescued
             ? '小井已回家' : clueFound ? '线索已找到' : touchMode ? '点按预览' : '点击或按数字键选关',
           card.x + card.w / 2,
           card.y + 34,
