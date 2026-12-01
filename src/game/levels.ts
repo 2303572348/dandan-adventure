@@ -1,7 +1,10 @@
+import { ALL_CLUE_IDS } from './story';
 import {
+  AdventureCheckpoint,
   ClueId,
   LevelDefinition,
   LevelProp,
+  SaveData,
   TILE_SIZE,
   TileType,
   WarpPipe,
@@ -1061,6 +1064,23 @@ export function getAdventureResumeIndex(clues: readonly ClueId[], rescued: boole
   const firstMissing = ALL_LEVELS.findIndex((level) => level.clues.some((clue) => !clues.includes(clue.clueId)));
   if (firstMissing >= 0) return firstMissing;
   return rescued ? null : ALL_LEVELS.length - 1;
+}
+
+export function getAdventureCheckpoint(save: SaveData): AdventureCheckpoint | undefined {
+  const checkpoint = save.campfireCheckpoint;
+  if (!checkpoint) return undefined;
+
+  // Runtime entity IDs can change when a level is edited. Only accept a campfire on the current map.
+  const level = ALL_LEVELS.find((candidate) => candidate.index === checkpoint.levelIndex);
+  if (!level?.checkpoints.some(({ x, y }) => x === checkpoint.tileX && y === checkpoint.tileY)) {
+    return undefined;
+  }
+  // A campfire past the final seal is only reachable after collecting all clues.
+  if (level.sealPedestalTileX !== undefined && checkpoint.tileX > level.sealPedestalTileX &&
+      !ALL_CLUE_IDS.every((clue) => save.clues.includes(clue))) {
+    return undefined;
+  }
+  return checkpoint;
 }
 
 export function getLevelDefinition(index: number): LevelDefinition {

@@ -1,3 +1,4 @@
+import { getAdventureCheckpoint } from './levels';
 import {
   AchievementId,
   BgmTrackId,
@@ -296,13 +297,18 @@ export function loadSaveData(): SaveData {
     const raw = storage.getItem(SAVE_STORAGE_KEY);
     if (!raw) return def;
     const parsed = JSON.parse(raw) as Partial<SaveData>;
-    return {
+    const save: SaveData = {
       ...def,
       ...parsed,
       clues: Array.isArray(parsed.clues) ? parsed.clues : def.clues,
       weaponLevels: { ...def.weaponLevels, ...(parsed.weaponLevels ?? {}) },
       stats: { ...def.stats, ...(parsed.stats ?? {}) },
     };
+    if (save.campfireCheckpoint !== undefined && !getAdventureCheckpoint(save)) {
+      delete save.campfireCheckpoint;
+      persistSaveData(save);
+    }
+    return save;
   } catch {
     return def;
   }

@@ -126,11 +126,18 @@ export interface SaveStats {
   bossRushNoHit: boolean;
 }
 
+export interface AdventureCheckpoint {
+  levelIndex: number;
+  tileX: number;
+  tileY: number;
+}
+
 export interface SaveData {
   version: number;
   coins: number;
   highScore: number;
   clues: ClueId[];
+  campfireCheckpoint?: AdventureCheckpoint;
   unlockedWeapons: WeaponKind[];
   weaponLevels: Record<WeaponKind, WeaponLevel>;
   loadout: [WeaponKind, WeaponKind | null];
