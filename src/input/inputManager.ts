@@ -38,7 +38,6 @@ export class InputManager {
     this.canvas = canvas;
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
-    window.addEventListener('blur', this.onBlur);
     canvas.addEventListener('pointerdown', this.onPointerDown);
     canvas.addEventListener('contextmenu', this.onContextMenu);
   }
@@ -63,11 +62,23 @@ export class InputManager {
     if (includePending) this.virtualJustPressed.clear();
   }
 
+  public clearInputs(): void {
+    this.held.clear();
+    this.justPressed.clear();
+    this.clearVirtualInputs(true);
+    this.mouseAttackQueued = false;
+    this.mouseDashQueued = false;
+    this.mouseConfirmQueued = false;
+    this.lastClick = null;
+    this.muteToggleQueued = false;
+  }
+
   private onKeyDown = (e: KeyboardEvent): void => {
     const code = e.code;
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'Tab'].includes(code)) {
       e.preventDefault();
     }
+    if (e.repeat) return;
     if (!this.held.has(code)) {
       this.justPressed.add(code);
       if (code === 'KeyM') this.muteToggleQueued = true;
@@ -77,11 +88,6 @@ export class InputManager {
 
   private onKeyUp = (e: KeyboardEvent): void => {
     this.held.delete(e.code);
-  };
-
-  private onBlur = (): void => {
-    this.held.clear();
-    this.virtualHeld.clear();
   };
 
   private onContextMenu = (e: MouseEvent): void => {
@@ -177,7 +183,6 @@ export class InputManager {
   public dispose(): void {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
-    window.removeEventListener('blur', this.onBlur);
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     this.canvas.removeEventListener('contextmenu', this.onContextMenu);
   }

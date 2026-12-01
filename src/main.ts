@@ -13,6 +13,7 @@ import {
   createTitleState,
   enterHomestead,
   extractProgress,
+  pauseOnFocusLoss,
   startBossRush,
   startNewGame,
   stepGame,
@@ -71,6 +72,21 @@ const touchControls = import.meta.env.VITE_ENABLE_MOBILE === 'true'
       toggleFullscreen
     )
   : null;
+
+function resetInputs(): void {
+  touchControls?.resetInputs();
+  input.clearInputs();
+}
+
+function handleFocusLoss(): void {
+  resetInputs();
+  pauseOnFocusLoss(state);
+}
+
+window.addEventListener('blur', handleFocusLoss);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) handleFocusLoss();
+});
 
 function fitCanvasSize(): void {
   const mobile = touchControls?.isEnabled() ?? false;
@@ -146,6 +162,8 @@ function frame(now: number): void {
   // Click / Tap handling for dynamic HD UI buttons
   let consumedByUi = false;
   if (click) {
+    // Clicking the canvas to refocus must not dismiss the pause screen.
+    if (state.mode === 'paused') snapshot.confirmPressed = false;
     for (let i = renderer.interactiveButtons.length - 1; i >= 0; i--) {
       const btn = renderer.interactiveButtons[i];
       if (!pointInRect(click.x, click.y, btn.rect)) continue;
@@ -159,9 +177,7 @@ function frame(now: number): void {
         applyBlessingChoice(state, idx, uiAudio);
       } else if (btn.id === 'go_homestead') {
         snapshot.homesteadPressed = true;
-      } else if (btn.id === 'resume_game') {
-        state.mode = 'playing';
-      } else if (btn.id === 'confirm_transition') {
+      } else if (btn.id === 'resume_game' || btn.id === 'confirm_transition') {
         snapshot.confirmPressed = true;
       } else if (btn.id === 'restart_stage') {
         snapshot.restartPressed = true;
@@ -221,7 +237,9 @@ function frame(now: number): void {
     }
   }
 
+  const returningFromDefeat = state.mode === 'gameover' && snapshot.homesteadPressed;
   const audioEvents = stepGame(state, snapshot, dt);
+  if (returningFromDefeat) resetInputs();
   sound.playEvents({ ...uiAudio, ...audioEvents });
 
   // Sync mobile multi-touch virtual gamepad visibility & Bond Ultimate pulse glow!

@@ -15,6 +15,7 @@ export class TouchControlsController {
   private userOverride: boolean | null = null;
   private dpadPointerId: number | null = null;
   private readonly cleanup: Array<() => void> = [];
+  private readonly releaseControls: Array<() => void> = [];
   private readonly pressTimers = new Set<number>();
 
   constructor(
@@ -67,8 +68,7 @@ export class TouchControlsController {
     if (this.destroyed) return;
     this.destroyed = true;
 
-    for (const timer of this.pressTimers) window.clearTimeout(timer);
-    this.pressTimers.clear();
+    this.resetInputs();
     for (const dispose of this.cleanup) dispose();
     this.cleanup.length = 0;
 
@@ -78,6 +78,12 @@ export class TouchControlsController {
     this.utilityBar?.classList.remove('active');
     this.ultBtn?.classList.remove('ult-ready');
     this.rotateHint?.classList.remove('dismissed');
+  }
+
+  public resetInputs(): void {
+    for (const timer of this.pressTimers) window.clearTimeout(timer);
+    this.pressTimers.clear();
+    for (const release of this.releaseControls) release();
     this.input.clearVirtualInputs(true);
   }
 
@@ -149,7 +155,7 @@ export class TouchControlsController {
     this.listen(el, 'pointerup', release);
     this.listen(el, 'pointercancel', release);
     this.listen(el, 'lostpointercapture', release);
-    this.cleanup.push(() => {
+    this.releaseControls.push(() => {
       for (const pointerId of activePointers) {
         if (el.hasPointerCapture?.(pointerId)) el.releasePointerCapture(pointerId);
       }
@@ -178,7 +184,7 @@ export class TouchControlsController {
       this.flashPressed(el, 130);
       handler();
     });
-    this.cleanup.push(() => el.classList.remove('pressed'));
+    this.releaseControls.push(() => el.classList.remove('pressed'));
   }
 
   private bindControls(): void {
@@ -226,7 +232,7 @@ export class TouchControlsController {
       this.listen(dpad, 'pointerup', endDpad);
       this.listen(dpad, 'pointercancel', endDpad);
       this.listen(dpad, 'lostpointercapture', endDpad);
-      this.cleanup.push(() => {
+      this.releaseControls.push(() => {
         if (this.dpadPointerId !== null && dpad.hasPointerCapture?.(this.dpadPointerId)) {
           dpad.releasePointerCapture(this.dpadPointerId);
         }
@@ -250,7 +256,7 @@ export class TouchControlsController {
         this.input.setVirtualHeld('down', true);
         this.input.triggerVirtualTap('attack');
       });
-      this.cleanup.push(() => pogo.classList.remove('pressed'));
+      this.releaseControls.push(() => pogo.classList.remove('pressed'));
     }
 
     // 4. Right Action Diamond!

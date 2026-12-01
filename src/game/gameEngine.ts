@@ -810,6 +810,17 @@ function clearActionBuffers(player: PlayerState): void {
   player.bufferedAttack = null;
 }
 
+export function pauseOnFocusLoss(state: GameState): void {
+  clearActionBuffers(state.player);
+  if (
+    state.mode === 'playing' && !state.isHomestead && !state.journalOpen &&
+    state.dialogueQueue.length === 0 && state.blessingChoices.length === 0 &&
+    state.homesteadModal === null
+  ) {
+    state.mode = 'paused';
+  }
+}
+
 function bufferActions(player: PlayerState, input: InputSnapshot, dt: number): void {
   player.jumpBufferTimer = input.jumpPressed
     ? JUMP_BUFFER_TIME

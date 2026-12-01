@@ -60,6 +60,40 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe('TouchControlsController.resetInputs', () => {
+  it('releases active touches and pending taps while keeping the controls usable', () => {
+    const { controller, elements, input } = setup();
+    const dpad = elements['touch-dpad-zone'];
+    const jump = elements['btn-touch-jump'];
+    const pogo = elements['btn-touch-pogo'];
+    const pause = elements['btn-mob-pause'];
+    controller.syncWithState(startNewGame(0, false));
+    pointerDown(dpad, 1);
+    pointerDown(jump, 2);
+    pointerDown(pogo, 3);
+    pointerDown(pause, 4);
+
+    controller.resetInputs();
+    expect(controller.isEnabled()).toBe(true);
+    expect(dpad.hasPointerCapture(1)).toBe(false);
+    expect(jump.hasPointerCapture(2)).toBe(false);
+    for (const element of [elements['btn-touch-left'], jump, pogo, pause]) {
+      expect(element.classList.contains('pressed')).toBe(false);
+    }
+    expect(vi.getTimerCount()).toBe(0);
+    dpad.dispatchEvent(Object.assign(new Event('pointermove'), { pointerId: 1, clientX: 80 }));
+    expect(input.poll()).toMatchObject({
+      left: false, right: false, jumpHeld: false, jumpPressed: false, downHeld: false,
+      downPressed: false, attackPressed: false, pausePressed: false,
+    });
+
+    pointerDown(dpad, 5, 80);
+    pointerDown(pause, 6);
+    expect(input.poll()).toMatchObject({ right: true, pausePressed: true });
+    controller.destroy();
+  });
+});
+
 describe('TouchControlsController.destroy', () => {
   it('removes each window and element listener once using its registered callback', () => {
     const { controller, mockWindow, body, elements, unlock, listeners } = setup();

@@ -2964,19 +2964,35 @@ export class GameRenderer {
       const hasLit = state.checkpoints.some((c) => c.lit);
       ctx.fillStyle = 'rgba(26, 10, 10, 0.58)';
       ctx.fillRect(0, 0, HD_WIDTH, HD_HEIGHT);
-      drawStardewPanel(ctx, 330, 200, 620, 268);
-      drawPixelText(ctx, '蛋蛋体力耗尽了...', 640, 226, '#b5322e', 30, 'center', '');
-      drawPixelText(ctx, '小狸花 Jett 轻轻蹭了蹭蛋蛋，鼓励你再站起来！', 640, 282, UI_COLORS.inkDark, 18, 'center', '');
-      const retry = { x: hasLit ? 408 : 515, y: 374, w: 250, h: 54 };
+      const panel = touchMode ? { x: 134, y: 62, w: 1012, h: 596 } : { x: 330, y: 200, w: 620, h: 268 };
+      drawStardewPanel(ctx, panel.x, panel.y, panel.w, panel.h);
+      drawPixelText(ctx, '蛋蛋体力耗尽了...', 640, touchMode ? 100 : 226, '#b5322e', touchMode ? 48 : 30, 'center', '');
+      drawPixelText(ctx, '小狸花 Jett 轻轻蹭了蹭蛋蛋，鼓励你再站起来！',
+        640, touchMode ? 172 : 282, UI_COLORS.inkDark, touchMode ? 29 : 18, 'center', '');
+
+      const retry = touchMode
+        ? { x: 178, y: 245, w: hasLit ? 446 : 924, h: 164 }
+        : { x: hasLit ? 362 : 410, y: 374, w: hasLit ? 170 : 250, h: 54 };
       drawStardewPanel(ctx, retry.x, retry.y, retry.w, retry.h, '#ffe79c');
-      drawPixelText(ctx, hasLit ? '从篝火重试' : '重新挑战', retry.x + retry.w / 2, 391, '#5b351b', 18, 'center', '');
+      drawPixelText(ctx, hasLit ? '从篝火重试' : '重新挑战',
+        retry.x + retry.w / 2, touchMode ? 309 : 391, '#5b351b', touchMode ? 36 : 18, 'center', '');
       this.interactiveButtons.push({ id: 'confirm_transition', rect: retry });
       if (hasLit) {
-        const restart = { x: 674, y: 374, w: 198, h: 54 };
+        const restart = touchMode
+          ? { x: 656, y: 245, w: 446, h: 164 }
+          : { x: 548, y: 374, w: 184, h: 54 };
         drawStardewPanel(ctx, restart.x, restart.y, restart.w, restart.h);
-        drawPixelText(ctx, '从本关起点重来', restart.x + restart.w / 2, 391, UI_COLORS.inkDark, 16, 'center', '');
+        drawPixelText(ctx, '从本关起点重来',
+          restart.x + restart.w / 2, touchMode ? 309 : 391, UI_COLORS.inkDark, touchMode ? 36 : 16, 'center', '');
         this.interactiveButtons.push({ id: 'restart_stage', rect: restart });
       }
+      const home = touchMode
+        ? { x: 178, y: 439, w: 924, h: 164 }
+        : { x: hasLit ? 748 : 676, y: 374, w: hasLit ? 170 : 194, h: 54 };
+      drawStardewPanel(ctx, home.x, home.y, home.w, home.h, '#c8f2b6');
+      drawPixelText(ctx, touchMode ? '回农舍' : '回农舍 [B]',
+        home.x + home.w / 2, touchMode ? 501 : 391, '#245916', touchMode ? 40 : 17, 'center', '');
+      this.interactiveButtons.push({ id: 'go_homestead', rect: home });
     }
   }
 }
