@@ -16,7 +16,7 @@ import { handleHomesteadButton } from '../src/game/homestead';
 import { ALL_LEVELS } from '../src/game/levels';
 import { createDefaultSaveData, loadSaveData, persistSaveData } from '../src/game/saveSystem';
 import { ALL_CLUE_IDS } from '../src/game/story';
-import { EnemyState, GameAudioEvents, InputSnapshot, PLAYER_SPEED, TILE_SIZE, TileType, WORLD_VIEW_H, WORLD_VIEW_W } from '../src/game/types';
+import { EnemyState, GameAudioEvents, InputSnapshot, PLAYER_SPEED, Projectile, TILE_SIZE, TileType, WORLD_VIEW_H, WORLD_VIEW_W } from '../src/game/types';
 
 function emptyInput(overrides: Partial<InputSnapshot> = {}): InputSnapshot {
   return {
@@ -55,6 +55,129 @@ function stepFrames(
   }
   return combined;
 }
+
+function makeProjectile(overrides: Partial<Projectile> = {}): Projectile {
+  return {
+    id: 1000, kind: 'star', x: 0, y: 0, vx: 0, vy: 0, radius: 5,
+    fromEnemy: false, damage: 1, life: 1, maxLife: 1, color: '#fff', deflected: false,
+    pierceLeft: 0, bouncesLeft: 0, hitEnemyIds: [], ...overrides,
+  };
+}
+
+describe('状态切换边界', () => {
+  it('不会在敌人弹幕击倒玩家的同一帧收取线索', () => {
+    const state = startNewGame(0, false);
+    for (const enemy of state.enemies) enemy.alive = false;
+    const clue = state.cluesOnMap[0];
+    Object.assign(state.player, { x: clue.x, y: clue.y, hp: 1 });
+    state.projectiles.push(makeProjectile({
+      kind: 'boss_star', fromEnemy: true, x: clue.x + 7, y: clue.y + 8,
+    }));
+
+    const events = stepGame(state, emptyInput(), 1 / 60);
+
+    expect(events.gameover).toBe(true);
+    expect(state.mode).toBe('gameover');
+    expect(events.clueFound).toBeUndefined();
+    expect(clue.collected).toBe(false);
+    expect(state.dialogueQueue).toHaveLength(0);
+  });
+
+  it('尖刺击倒玩家时不会继续踩下同一位置的机关', () => {
+    const state = startNewGame(0, false);
+    const plate = state.switches[0];
+    const pipe = state.spikePipes[0];
+    Object.assign(pipe, { x: plate.x, y: plate.y + 8, cycleOffset: 2 });
+    Object.assign(state.player, { x: plate.x, y: plate.y, hp: 1 });
+
+    const events = stepGame(state, emptyInput(), 0);
+
+    expect(events.gameover).toBe(true);
+    expect(events.switchClick).toBeUndefined();
+    expect(plate.pressed).toBe(false);
+  });
+
+  it('篝火复活会清掉倒地前的抱猫、管道动画和攻击，并把镜头移回篝火', () => {
+    const state = startNewGame(0, false);
+    const cp = state.checkpoints[0];
+    cp.lit = true;
+    state.lastCheckpointId = cp.id;
+    state.cameraX = state.level.widthTiles * TILE_SIZE - WORLD_VIEW_W;
+    Object.assign(state.player, { hp: 1, attackTimer: 0.12, hugTimer: 0.5, isDownSlash: true,
+      pipeWarpTimer: 0.3, pipeWarpPhase: 'out', pipeWarpOrigin: { x: 10, y: 20 } });
+    Object.assign(state.cat, { hugTimer: 0.5, pounceTimer: 0.25, lockedEnemyId: state.enemies[0].id });
+    state.slashes.push({ x: 10, y: 10, facing: 1, life: 0.5, maxLife: 0.5 });
+    state.warpFlashTimer = 0.3;
+    damagePlayer(state, 1, state.player.x, {});
+    expect(state.mode).toBe('gameover');
+
+    stepGame(state, emptyInput({ confirmPressed: true }), 1 / 60);
+
+    expect(state.mode).toBe('playing');
+    expect(state.player).toMatchObject({ hp: state.player.maxHp, attackTimer: 0, hugTimer: 0,
+      pipeWarpTimer: 0, pipeWarpPhase: 'none', pipeWarpOrigin: null, isDownSlash: false });
+    expect(state.cat).toMatchObject({ hugTimer: 0, pounceTimer: 0, lockedEnemyId: null });
+    expect(state.slashes).toHaveLength(0);
+    expect(state.warpFlashTimer).toBe(0);
+    const screenPlayerX = state.player.x - state.cameraX;
+    expect(screenPlayerX).toBeGreaterThanOrEqual(0);
+    expect(screenPlayerX).toBeLessThan(WORLD_VIEW_W);
+  });
+
+  it('暂停时尖刺管道不跳过预警时段', () => {
+    const state = startNewGame(0, false);
+    const pipe = state.spikePipes[0];
+    pipe.cycleOffset = 1.36;
+    stepGame(state, emptyInput(), 0.01);
+    expect(pipe.warning).toBe(false);
+
+    stepGame(state, emptyInput({ pausePressed: true }), 0.01);
+    for (let i = 0; i < 16; i++) stepGame(state, emptyInput(), 0.05);
+    stepGame(state, emptyInput({ pausePressed: true }), 0.01);
+    stepGame(state, emptyInput(), 0.01);
+    expect(pipe.warning).toBe(false);
+    expect(pipe.extended).toBe(false);
+    stepGame(state, emptyInput(), 0.05);
+    expect(pipe.warning).toBe(true);
+  });
+
+  it('连战切换时清除旧 Boss 的弹幕，包括弹反过的弹幕', () => {
+    const state = startBossRush();
+    const ownShot = makeProjectile();
+    state.projectiles.push(ownShot, makeProjectile({ id: 1001, fromEnemy: true }),
+      makeProjectile({ id: 1002, deflected: true }), makeProjectile({ id: 1003, life: 0 }));
+    state.enemies[0].alive = false;
+
+    stepGame(state, emptyInput(), 0);
+
+    expect(state.bossRushWave).toBe(1);
+    expect(state.projectiles).toEqual([ownShot]);
+  });
+});
+
+it('就地清除过期特效，保持剩余特效的顺序和更新结果', () => {
+  const state = startNewGame(0, false);
+  state.mode = 'stage_clear';
+  const first = { x: 10, y: 20, vx: 20, vy: 30, gravity: 100, life: 0.2, maxLife: 0.2, size: 1, color: '#fff' };
+  const last = { ...first, x: 100, life: 0.4 };
+  const particles = state.particles;
+  const floatingTexts = state.floatingTexts;
+  const slashes = state.slashes;
+  particles.push(first, { ...first, life: 0.05 }, last);
+  floatingTexts.push({ x: 1, y: 2, vy: 10, life: 0.3, maxLife: 0.3, text: '✦', color: '#fff' });
+  slashes.push({ x: 10, y: 10, facing: 1, life: 0.04, maxLife: 0.04 });
+
+  stepGame(state, emptyInput(), 0.05);
+
+  expect(state.particles).toBe(particles);
+  expect(state.floatingTexts).toBe(floatingTexts);
+  expect(state.slashes).toBe(slashes);
+  expect(particles).toEqual([first, last]);
+  expect(first).toMatchObject({ x: 11, y: 21.75, vy: 35 });
+  expect(first.life).toBeCloseTo(0.15);
+  expect(floatingTexts[0]).toMatchObject({ y: 2.5, vy: 8.75 });
+  expect(slashes).toHaveLength(0);
+});
 
 describe('篝火检查点跨局续玩', () => {
   const storageKey = 'dandan_adventure_save_v5';

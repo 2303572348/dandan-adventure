@@ -125,7 +125,7 @@ export function spawnBossRushWave(
   }
 
   // Clear leftover enemy projectiles & minions
-  state.projectiles = state.projectiles.filter((p) => !p.fromEnemy);
+  state.projectiles = state.projectiles.filter((p) => p.life > 0 && !p.fromEnemy && !p.deflected);
   state.enemies = [];
 
   const boss = createEnemy(state.nextEntityId++, {

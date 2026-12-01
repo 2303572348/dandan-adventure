@@ -59,11 +59,12 @@ export function updateUpdrafts(state: GameState, dt: number): void {
   }
 }
 
-export function updateSpikePipes(state: GameState, audio: GameAudioEvents): void {
+export function updateSpikePipes(state: GameState, dt: number, audio: GameAudioEvents): void {
   const { player } = state;
   const cycleLen = 3.2; // 1.4s retracted, 0.55s warning glow, 1.25s spikes extended!
+  state.spikePipeTime = (state.spikePipeTime + dt) % cycleLen;
   for (const sp of state.spikePipes) {
-    const phase = (state.elapsedTime + sp.cycleOffset) % cycleLen;
+    const phase = (state.spikePipeTime + sp.cycleOffset) % cycleLen;
     sp.warning = phase >= 1.4 && phase < 1.95;
     sp.extended = phase >= 1.95;
 
@@ -158,9 +159,15 @@ export function updateSwitches(state: GameState, audio: GameAudioEvents): void {
       state.shakeTimer = Math.max(state.shakeTimer, 0.25);
       state.shakeIntensity = Math.max(state.shakeIntensity, 3.2);
 
+      const previousTiles = state.tiles;
       for (const bt of sw.bridgeTiles) {
-        if (state.tiles[bt.ty] && bt.tx >= 0 && bt.tx < state.tiles[bt.ty].length) {
-          state.tiles[bt.ty][bt.tx] = bt.tile;
+        const row = state.tiles[bt.ty];
+        if (row && bt.tx >= 0 && bt.tx < row.length) {
+          if (row[bt.tx] !== bt.tile) {
+            if (state.tiles === previousTiles) state.tiles = [...previousTiles];
+            if (row === previousTiles[bt.ty]) state.tiles[bt.ty] = [...row];
+            state.tiles[bt.ty][bt.tx] = bt.tile;
+          }
           for (let i = 0; i < 4; i++) {
             state.particles.push({
               x: bt.tx * TILE_SIZE + 8,

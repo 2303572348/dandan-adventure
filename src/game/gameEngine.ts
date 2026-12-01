@@ -67,6 +67,7 @@ import {
   DASH_COOLDOWN,
   DASH_DURATION,
   DASH_SPEED,
+  FloatingText,
   GameAudioEvents,
   GameMode,
   GameState,
@@ -77,6 +78,7 @@ import {
   MushroomItem,
   MushroomKind,
   MushroomSpawn,
+  Particle,
   PersistentProgress,
   PLAYER_ACCEL,
   PLAYER_AIR_ACCEL,
@@ -414,6 +416,7 @@ function buildStateFromLevel(
     cluesOnMap,
     pipes,
     spikePipes,
+    spikePipeTime: 0,
     updrafts,
     movingPlatforms,
     switches,
@@ -558,7 +561,7 @@ export function advanceToNextLevel(prev: GameState): GameState {
 
 export function respawnAtCheckpoint(state: GameState): void {
   const cp =
-    state.checkpoints.find((c) => c.id === state.lastCheckpointId) ??
+    state.checkpoints.find((c) => c.lit && c.id === state.lastCheckpointId) ??
     state.checkpoints.find((c) => c.lit);
   if (!cp) return;
 
@@ -566,27 +569,30 @@ export function respawnAtCheckpoint(state: GameState): void {
   const cpY = cp.tileY * TILE_SIZE + CHECKPOINT_SPAWN_Y_OFFSET;
 
   state.mode = 'playing';
-  state.player.x = cpX;
-  state.player.y = cpY;
-  state.player.vx = 0;
-  state.player.vy = 0;
-  state.player.hp = state.player.maxHp;
-  state.player.invulnTimer = 1.6;
-  state.player.hurtTimer = 0;
-  clearActionBuffers(state.player);
-  state.player.lastSafeX = cpX;
-  state.player.lastSafeY = cpY;
+  const { player, cat } = state;
+  Object.assign(player, {
+    x: cpX, y: cpY, vx: 0, vy: 0, onGround: false, coyoteTimer: 0, canAirDash: true,
+    hp: player.maxHp, invulnTimer: 1.6, hurtTimer: 0, lastSafeX: cpX, lastSafeY: cpY,
+    attackTimer: 0, attackCooldown: 0, meleeComboWindow: 0, meleeComboStep: 1, isDownSlash: false,
+    hugTimer: 0, eatTimer: 0, idleTime: 0, dashTimer: 0, dashCooldown: 0,
+    pipeWarpTimer: 0, pipeWarpPhase: 'none', pipeWarpTarget: null, pipeWarpOrigin: null,
+  } satisfies Partial<PlayerState>);
+  clearActionBuffers(player);
+  player.dashAfterimages.length = 0;
+  Object.assign(cat, {
+    x: Math.max(4, cpX - 24), y: cpY, vx: 0, vy: 0, onGround: false,
+    mood: 'calm', moodTimer: 0, idleAction: 'none', hugTimer: 0,
+    pounceTimer: 0, lockedEnemyId: null,
+  } satisfies Partial<GameState['cat']>);
+  cat.afterimages.length = 0;
 
-  state.cat.x = Math.max(4, cpX - 24);
-  state.cat.y = cpY;
-  state.cat.vx = 0;
-  state.cat.vy = 0;
-  state.cat.mood = 'calm';
-  state.cat.idleAction = 'none';
-
+  state.lastCheckpointId = cp.id;
+  state.checkpointHealTimer = 0;
   state.hitStopTimer = 0;
   state.shakeTimer = 0;
+  state.warpFlashTimer = 0;
   state.projectiles = [];
+  state.slashes = [];
   state.floatingTexts.push({
     x: cpX + 8,
     y: cpY - 12,
@@ -621,6 +627,7 @@ export function respawnAtCheckpoint(state: GameState): void {
     state.bossTriggered = false;
     state.bossIntroTimer = 0;
   }
+  updateCamera(state, Infinity);
 }
 
 function updateCheckpoints(state: GameState, dt: number, audio: GameAudioEvents): void {
@@ -896,8 +903,7 @@ function updatePlayer(
   const { player, level } = state;
   player.animTime += dt;
 
-  for (const a of player.dashAfterimages) a.life -= dt;
-  player.dashAfterimages = player.dashAfterimages.filter((a) => a.life > 0);
+  ageEffects(player.dashAfterimages, dt);
 
   if (player.invulnTimer > 0) player.invulnTimer = Math.max(0, player.invulnTimer - dt);
   if (player.hurtTimer > 0) player.hurtTimer = Math.max(0, player.hurtTimer - dt);
@@ -1308,24 +1314,32 @@ function updateProjectiles(state: GameState, dt: number, audio: GameAudioEvents)
   state.projectiles = state.projectiles.filter((p) => p.life > 0);
 }
 
+function ageEffects<T extends { life: number }>(effects: T[], dt: number, update?: (effect: T, dt: number) => void): void {
+  let liveCount = 0;
+  for (const effect of effects) {
+    effect.life -= dt;
+    if (effect.life <= 0) continue;
+    update?.(effect, dt);
+    effects[liveCount++] = effect;
+  }
+  effects.length = liveCount;
+}
+
+function moveParticle(particle: Particle, dt: number): void {
+  particle.vy += particle.gravity * dt;
+  particle.x += particle.vx * dt;
+  particle.y += particle.vy * dt;
+}
+
+function moveFloatingText(text: FloatingText, dt: number): void {
+  text.y += text.vy * dt;
+  text.vy *= Math.max(0, 1 - dt * 2.5);
+}
+
 function updateEffects(state: GameState, dt: number): void {
-  for (const p of state.particles) {
-    p.life -= dt;
-    p.vy += p.gravity * dt;
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-  }
-  state.particles = state.particles.filter((p) => p.life > 0);
-
-  for (const ft of state.floatingTexts) {
-    ft.life -= dt;
-    ft.y += ft.vy * dt;
-    ft.vy *= Math.max(0, 1 - dt * 2.5);
-  }
-  state.floatingTexts = state.floatingTexts.filter((ft) => ft.life > 0);
-
-  for (const sl of state.slashes) sl.life -= dt;
-  state.slashes = state.slashes.filter((sl) => sl.life > 0);
+  ageEffects(state.particles, dt, moveParticle);
+  ageEffects(state.floatingTexts, dt, moveFloatingText);
+  ageEffects(state.slashes, dt);
 }
 
 function updateCamera(state: GameState, dt: number): void {
@@ -1677,13 +1691,21 @@ export function stepGame(
   }
 
   updateCheckpoints(state, dt, audio);
-  updateSpikePipes(state, audio);
+  updateSpikePipes(state, dt, audio);
+  if (audio.gameover) {
+    updateEffects(state, dt);
+    return audio;
+  }
   updateSwitches(state, audio);
   updateBreakables(state, audio);
   updateCatCompanion(state, dt, audio);
   updateEnemies(state, dt, audio);
   updateProjectiles(state, dt, audio);
   resolveCombat(state, audio);
+  if (audio.gameover) {
+    updateEffects(state, dt);
+    return audio;
+  }
   updateMushrooms(state, dt, audio);
   if (state.enemies.some((enemy) => !enemy.alive && enemy.encounterBossId !== undefined)) {
     state.enemies = state.enemies.filter((enemy) => enemy.alive || enemy.encounterBossId === undefined);

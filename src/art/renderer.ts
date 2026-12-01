@@ -156,6 +156,7 @@ function wrapChineseText(text: string, maxCharsPerLine: number): string[] {
 
 export class GameRenderer {
   private atlas: SpriteAtlas;
+  private minimapTerrain?: { tiles: GameState['tiles']; canvas: HTMLCanvasElement };
   private trackedPlayer: GameState['player'] | null = null;
   private footfall = {
     time: 0, x: 0, y: 0, vy: 0, grounded: false,
@@ -1635,12 +1636,16 @@ export class GameRenderer {
     camX: number,
     camY: number
   ): void {
+    if (state.slashes.length === 0) return;
+    // Allow for the heavy arc, its sparks, and the offset from the origin.
+    const margin = 50;
     ctx.save();
     for (const sl of state.slashes) {
-      const ratio = Math.max(0, Math.min(1, sl.life / sl.maxLife));
-      const progress = 0.24 + (1 - ratio) * 0.7;
       const sx = Math.round(sl.x - camX);
       const sy = Math.round(sl.y - camY);
+      if (sx < -margin || sx > WORLD_VIEW_W + margin || sy < -margin || sy > WORLD_VIEW_H + margin) continue;
+      const ratio = Math.max(0, Math.min(1, sl.life / sl.maxLife));
+      const progress = 0.24 + (1 - ratio) * 0.7;
       const dir = sl.facing;
       ctx.globalAlpha = Math.min(1, ratio * 1.5);
 
@@ -1678,6 +1683,7 @@ export class GameRenderer {
   }
 
   private drawParticles(ctx: CanvasRenderingContext2D, state: GameState, camX: number, camY: number): void {
+    if (state.particles.length === 0) return;
     ctx.save();
     for (const pt of state.particles) {
       const x = Math.round(pt.x - camX);
@@ -2011,6 +2017,7 @@ export class GameRenderer {
     camX: number,
     camY: number
   ): void {
+    if (state.floatingTexts.length === 0) return;
     ctx.save();
     ctx.lineJoin = 'round';
     for (const ft of state.floatingTexts) {
@@ -2273,6 +2280,44 @@ export class GameRenderer {
       hot ? '#be402b' : '#c58237', '#ffde83');
   }
 
+  private bakeMinimapTerrain(
+    { tiles }: GameState, palette: BiomePalette, width: number, height: number, scaleX: number, scaleY: number,
+  ): HTMLCanvasElement {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = palette.skyTop;
+    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = 'rgba(15, 16, 32, 0.48)';
+    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = 'rgba(240, 234, 198, 0.1)';
+    for (let x = 14; x < width; x += 16) {
+      for (let y = 12; y < height; y += 12) ctx.fillRect(x, y, 1, 1);
+    }
+
+    const tileW = Math.max(1, Math.ceil(TILE_SIZE * scaleX));
+    const tileH = Math.max(2, Math.ceil(TILE_SIZE * scaleY));
+    for (let ty = 0; ty < tiles.length; ty++) {
+      const row = tiles[ty];
+      for (let tx = 0; tx < row.length; tx++) {
+        const tile = row[tx];
+        if (tile === TileType.Air) continue;
+        const x = Math.floor(tx * TILE_SIZE * scaleX);
+        const y = Math.floor(ty * TILE_SIZE * scaleY);
+        ctx.fillStyle = tile === TileType.Ground ? palette.dirtMid : tile === TileType.Brick ? palette.brickMid
+          : tile === TileType.Water ? palette.waterMid : tile === TileType.Lava ? '#ff6b24' : '#d99a4e';
+        ctx.fillRect(x, y, tileW, tileH);
+        if (tiles[ty - 1]?.[tx] === TileType.Air) {
+          ctx.fillStyle = tile === TileType.Ground ? palette.grassTop : tile === TileType.Brick ? palette.brickLight
+            : tile === TileType.Water ? palette.waterTop : tile === TileType.Lava ? '#ffcf70' : '#f3c58b';
+          ctx.fillRect(x, y, tileW, 1);
+        }
+      }
+    }
+    return canvas;
+  }
+
   private drawMinimapHD(ctx: CanvasRenderingContext2D, state: GameState, t: number): void {
     const panelX = HD_WIDTH - 318;
     const panelY = 14;
@@ -2303,48 +2348,16 @@ export class GameRenderer {
     ctx.beginPath();
     ctx.rect(mx, my, mw, mh);
     ctx.clip();
-    ctx.fillStyle = palette.skyTop;
-    ctx.fillRect(mx, my, mw, mh);
-    ctx.fillStyle = 'rgba(15, 16, 32, 0.48)';
-    ctx.fillRect(mx, my, mw, mh);
-    ctx.fillStyle = 'rgba(240, 234, 198, 0.1)';
-    for (let x = mx + 14; x < mx + mw; x += 16) {
-      for (let y = my + 12; y < my + mh; y += 12) ctx.fillRect(x, y, 1, 1);
-    }
-
-    const { tiles } = state;
     const { widthTiles, heightTiles } = state.level;
     const scaleX = mw / (widthTiles * TILE_SIZE);
     const scaleY = mh / (heightTiles * TILE_SIZE);
-    const pw = Math.max(1, Math.ceil(TILE_SIZE * scaleX));
-    const ph = Math.max(2, Math.ceil(TILE_SIZE * scaleY));
-
-    for (let ty = 0; ty < heightTiles; ty++) {
-      for (let tx = 0; tx < widthTiles; tx++) {
-        const tile = tiles[ty][tx];
-        if (tile === TileType.Air) continue;
-        const px = mx + Math.floor(tx * TILE_SIZE * scaleX);
-        const py = my + Math.floor(ty * TILE_SIZE * scaleY);
-        if (tile === TileType.Ground) {
-          ctx.fillStyle = palette.dirtMid;
-        } else if (tile === TileType.Brick) {
-          ctx.fillStyle = palette.brickMid;
-        } else if (tile === TileType.Water) {
-          ctx.fillStyle = palette.waterMid;
-        } else if (tile === TileType.Lava) {
-          ctx.fillStyle = '#ff6b24';
-        } else {
-          ctx.fillStyle = '#d99a4e';
-        }
-        ctx.fillRect(px, py, pw, ph);
-        if (tiles[ty - 1]?.[tx] === TileType.Air) {
-          const lip = tile === TileType.Ground ? palette.grassTop : tile === TileType.Brick ? palette.brickLight
-            : tile === TileType.Water ? palette.waterTop : tile === TileType.Lava ? '#ffcf70' : '#f3c58b';
-          ctx.fillStyle = lip;
-          ctx.fillRect(px, py, pw, 1);
-        }
-      }
+    if (this.minimapTerrain?.tiles !== state.tiles) {
+      this.minimapTerrain = {
+        tiles: state.tiles,
+        canvas: this.bakeMinimapTerrain(state, palette, mw, mh, scaleX, scaleY),
+      };
     }
+    ctx.drawImage(this.minimapTerrain.canvas, mx, my);
 
     // Pipes (bright green dots)
     for (const pipe of state.pipes) {

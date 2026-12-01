@@ -91,14 +91,19 @@ interface Reflection extends Rect {
   profile: 'player' | 'cat' | 'projectile' | 'glow';
 }
 
-function reflectionSources(state: GameState, t: number): Reflection[] {
+function reflectionSources(state: GameState, t: number, camX: number): Reflection[] {
   const { player, cat } = state;
-  const sources: Reflection[] = [
-    { x: player.x, y: player.y, w: player.w, h: player.h, color: '#263047', alpha: 0.3, profile: 'player' },
-    { x: cat.x, y: cat.y, w: cat.w, h: cat.h, color: '#222636', alpha: 0.29, profile: 'cat' },
-  ];
+  const sources: Reflection[] = [];
+  // Edge tiles are still considered on a partially scrolled viewport, with up to 4px of ripple shift.
+  const left = Math.floor(camX / TILE_SIZE) * TILE_SIZE - 4;
+  const right = Math.ceil((camX + WORLD_VIEW_W) / TILE_SIZE) * TILE_SIZE + 4;
+  const add = (x: number, y: number, w: number, h: number, color: string, alpha: number, profile: Reflection['profile']) => {
+    if (x + w > left && x < right) sources.push({ x, y, w, h, color, alpha, profile });
+  };
+  add(player.x, player.y, player.w, player.h, '#263047', 0.3, 'player');
+  add(cat.x, cat.y, cat.w, cat.h, '#222636', 0.29, 'cat');
   const glow = (x: number, y: number, width: number, height: number, color: string) => {
-    sources.push({ x: x - width / 2, y: y - height / 2, w: width, h: height, color, alpha: 0.32, profile: 'glow' });
+    add(x - width / 2, y - height / 2, width, height, color, 0.32, 'glow');
   };
 
   for (const prop of state.level.props) {
@@ -118,8 +123,7 @@ function reflectionSources(state: GameState, t: number): Reflection[] {
   for (const shot of state.projectiles) {
     if (shot.life <= 0) continue;
     const r = Math.max(2, Math.min(12, shot.radius));
-    sources.push({ x: shot.x - r, y: shot.y - r, w: r * 2, h: r * 2, color: shot.color,
-      alpha: 0.32, profile: 'projectile' });
+    add(shot.x - r, shot.y - r, r * 2, r * 2, shot.color, 0.32, 'projectile');
   }
   return sources;
 }
@@ -143,13 +147,15 @@ export function drawWaterAndLavaReflections(
   ctx: CanvasRenderingContext2D, state: GameState, p: BiomePalette, camX: number, camY: number, t: number,
 ): void {
   let sources: Reflection[] | undefined;
-  ctx.save();
   const opacity = ctx.globalAlpha;
-  ctx.globalCompositeOperation = 'source-over';
 
   for (const { tx, ty, kind } of featureTiles(state, camX, camY, 0)) {
     if (kind === TileType.OneWayMushroom) continue;
-    sources ??= reflectionSources(state, t);
+    if (!sources) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-over';
+      sources = reflectionSources(state, t, camX);
+    }
     const lava = kind === TileType.Lava;
     const tileX = tx * TILE_SIZE;
     const tileY = ty * TILE_SIZE;
@@ -201,7 +207,7 @@ export function drawWaterAndLavaReflections(
     }
     ctx.restore();
   }
-  ctx.restore();
+  if (sources) ctx.restore();
 }
 
 let buffers: { lightmap: CanvasRenderingContext2D; bloom: CanvasRenderingContext2D } | undefined;

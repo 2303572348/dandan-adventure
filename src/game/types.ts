@@ -858,7 +858,7 @@ export interface GameState {
   levelIndex: number;
   selectedTitleLevel: number;
   level: LevelDefinition;
-  tiles: TileType[][]; // Live mutable copy so switches can extend hidden bridges!
+  tiles: TileType[][]; // Replace the grid when switches change terrain so the minimap can refresh.
   player: PlayerState;
   cat: CatState;
   enemies: EnemyState[];
@@ -870,6 +870,7 @@ export interface GameState {
   cluesOnMap: ClueItem[];
   pipes: WarpPipe[];
   spikePipes: SpikePipe[];
+  spikePipeTime: number;
   updrafts: UpdraftZone[];
   movingPlatforms: MovingPlatform[];
   switches: SwitchPlate[];

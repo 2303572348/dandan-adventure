@@ -45,6 +45,18 @@ describe('Progress storage failures', () => {
     expect(onFailure).not.toHaveBeenCalled();
   });
 
+  it('preserves corrupt progress even when the checkpoint field is also invalid', () => {
+    const raw = JSON.stringify({ loadout: null, campfireCheckpoint: { levelIndex: -1, tileX: 0, tileY: 0 } });
+    const storage = { getItem: vi.fn(() => raw), setItem: vi.fn() };
+    vi.stubGlobal('window', { localStorage: storage });
+    const onFailure = watchStorageFailures();
+
+    persistSaveData(loadSaveData());
+
+    expect(onFailure).toHaveBeenCalledExactlyOnceWith('save-corrupt');
+    expect(storage.setItem).not.toHaveBeenCalled();
+  });
+
   it('reports a disabled localStorage getter without throwing', () => {
     const onFailure = watchStorageFailures();
     vi.stubGlobal('window', {

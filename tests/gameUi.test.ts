@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HOMECOMING_DIALOGUE } from '../src/game/story';
-import { GameMode, GameState, HD_HEIGHT, HD_WIDTH, TILE_SIZE } from '../src/game/types';
+import { GameMode, GameState, HD_HEIGHT, HD_WIDTH, TILE_SIZE, TileType, WORLD_VIEW_W } from '../src/game/types';
 
 vi.mock('../src/audio/soundEngine', () => ({
   SoundEngine: class {
@@ -14,6 +14,7 @@ vi.mock('../src/audio/soundEngine', () => ({
 
 function mockCanvas() {
   const noop = () => {};
+  const drawImage: CanvasRenderingContext2D['drawImage'] = noop;
   const gradient = () => ({ addColorStop: noop });
   const canvas = Object.assign(new EventTarget(), {
     style: {},
@@ -25,7 +26,7 @@ function mockCanvas() {
   const ctx = {
     canvas,
     globalAlpha: 1,
-    beginPath: noop, clearRect: noop, clip: noop, closePath: noop, drawImage: noop,
+    beginPath: noop, clearRect: noop, clip: noop, closePath: noop, drawImage,
     fill: noop, fillRect: noop, fillText: noop, lineTo: noop, moveTo: noop, rect: noop,
     restore: noop, rotate: noop, save: noop, scale: noop, setTransform: noop,
     stroke: noop, translate: noop, arc: noop,
@@ -98,7 +99,7 @@ async function setupGame(
   const renderer = () => render.mock.contexts[0] as InstanceType<typeof GameRenderer>;
   return {
     engine, state, frame, key, pointer, renderer, step, mockWindow, mockDocument, toggleQuickbarClass,
-    drawBackground, shakeButton, mobileShakeButton, storageNotice,
+    drawBackground, shakeButton, mobileShakeButton, storageNotice, canvas,
   };
 }
 
@@ -171,6 +172,77 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+});
+
+describe('Rendering work', () => {
+  it('reuses the minimap terrain and redraws it when a switch adds a bridge or the level changes', async () => {
+    const { canvas, engine, state, frame } = await setupGame((engine) => engine.startNewGame(0, false));
+    const drawImage = vi.spyOn(canvas.getContext(), 'drawImage');
+    const minimap = () => drawImage.mock.calls.find((call) => call[1] === 974 && call[2] === 46)?.[0];
+    frame();
+    const originalMinimap = minimap();
+    expect(originalMinimap).toMatchObject({ width: 278, height: 76 });
+    drawImage.mockClear();
+    frame();
+    expect(minimap()).toBe(originalMinimap);
+
+    const beforeBridge = state.tiles;
+    const plate = state.switches[0];
+    const bridge = plate.bridgeTiles[0];
+    Object.assign(state.player, { x: plate.x, y: plate.y, vx: 0, vy: 0 });
+    drawImage.mockClear();
+    frame();
+    const withBridge = minimap();
+    expect(plate.pressed).toBe(true);
+    expect(beforeBridge[bridge.ty][bridge.tx]).not.toBe(bridge.tile);
+    expect(state.tiles[bridge.ty][bridge.tx]).toBe(bridge.tile);
+    expect(withBridge).toBeDefined();
+    expect(withBridge).not.toBe(originalMinimap);
+    drawImage.mockClear();
+    frame();
+    expect(minimap()).toBe(withBridge);
+
+    Object.assign(state, engine.startNewGame(1, false));
+    drawImage.mockClear();
+    frame();
+    expect(minimap()).toBeDefined();
+    expect(minimap()).not.toBe(withBridge);
+  });
+
+  it('skips offscreen slash arcs and keeps arcs that can reach across the screen edge', async () => {
+    const { state, frame } = await setupGame((engine) => engine.startNewGame(0, false));
+    const art = await import('../src/art/pixelRenderer');
+    const drawSlash = vi.spyOn(art, 'drawPixelSlashArc');
+    state.slashes.push(
+      { x: -200, y: 100, facing: 1, life: 0.5, maxLife: 0.5 },
+      { x: WORLD_VIEW_W + 12, y: 100, facing: -1, life: 0.5, maxLife: 0.5, isHammer: true },
+    );
+    frame();
+    expect(drawSlash).toHaveBeenCalledTimes(2);
+    expect(drawSlash.mock.calls.every((call) => call[1] === WORLD_VIEW_W + 19)).toBe(true);
+  });
+
+  it('only sets up the reflection pass when a liquid surface enters view', async () => {
+    const { state } = await setupGame((engine) => engine.startNewGame(0, false));
+    const { drawWaterAndLavaReflections } = await import('../src/art/lightingPostFx');
+    const { BIOME_PALETTES } = await import('../src/art/palette');
+    const canvas = mockCanvas();
+    const context = canvas.getContext();
+    const save = vi.spyOn(context, 'save');
+    const restore = vi.spyOn(context, 'restore');
+    const draw = () => drawWaterAndLavaReflections(context as unknown as CanvasRenderingContext2D,
+      state, BIOME_PALETTES.farm, 0, 0, 0);
+    for (const row of state.tiles) row.fill(TileType.Air);
+
+    draw();
+    expect(save).not.toHaveBeenCalled();
+    expect(restore).not.toHaveBeenCalled();
+
+    state.tiles[4][0] = TileType.Water;
+    draw();
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(restore).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('Screen shake controls', () => {
