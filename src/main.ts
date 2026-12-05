@@ -43,7 +43,9 @@ const storageNotice = document.getElementById('storage-notice');
 const STORAGE_MESSAGES: Record<StorageFailure, string> = {
   'save-read': '存档读取失败，请检查浏览器的存储权限。本次进度仅在当前页面有效。',
   'save-corrupt': '存档已损坏，原存档已保留。本次将从默认进度开始，且不会保存。',
-  'save-write': '存档保存失败，请检查浏览器存储空间或隐私模式。',
+  'save-write': '存档保存失败，将自动重试。请检查浏览器存储空间或隐私模式。',
+  'save-conflict': '存档槽位已在别处更改，已保留槽位里的存档。本次进度仅在当前页面有效。',
+  'save-invalid': '本次进度数据异常，已保留原存档。',
   'shake-write': '镜头震动设置保存失败，本次仍会生效。',
 };
 const lastStorageNotice = new Map<StorageFailure, number>();

@@ -35,8 +35,9 @@ function mockCanvas() {
   return canvas;
 }
 
-function mockButton() {
-  return Object.assign(new EventTarget(), { textContent: '', setAttribute: vi.fn() });
+class MockButton extends EventTarget {
+  textContent = '';
+  setAttribute = vi.fn();
 }
 
 async function setupGame(
@@ -64,8 +65,8 @@ async function setupGame(
     localStorage,
   });
   const toggleQuickbarClass = vi.fn();
-  const shakeButton = mockButton();
-  const mobileShakeButton = mockButton();
+  const shakeButton = new MockButton();
+  const mobileShakeButton = new MockButton();
   const storageNotice = { textContent: '' };
   const elements: Record<string, unknown> = {
     'game-canvas': canvas,
@@ -82,14 +83,18 @@ async function setupGame(
   });
   const requestFrame = vi.fn<(callback: FrameRequestCallback) => number>();
   vi.stubGlobal('requestAnimationFrame', requestFrame);
+  vi.stubGlobal('HTMLButtonElement', MockButton);
   vi.stubGlobal('window', mockWindow);
   vi.stubGlobal('document', mockDocument);
   await import('../src/main');
   const state = createTitleState.mock.results[0].value as GameState;
   let time = performance.now();
   const frame = () => requestFrame.mock.lastCall![0](time += 1000 / 60);
-  const key = (code: string, repeat = false) => {
-    mockWindow.dispatchEvent(Object.assign(new Event('keydown'), { code, repeat }));
+  const key = (code: string, repeat = false, target?: MockButton) => {
+    const event = Object.assign(new Event('keydown', { cancelable: true }), { code, repeat });
+    if (target) Object.defineProperty(event, 'target', { value: target });
+    mockWindow.dispatchEvent(event);
+    return event;
   };
   const pointer = (x: number, y: number, pointerType = 'mouse', button = 0) => {
     canvas.dispatchEvent(Object.assign(new Event('pointerdown'), {
@@ -246,6 +251,38 @@ describe('Rendering work', () => {
 });
 
 describe('Screen shake controls', () => {
+  it.each(['pause key', 'window blur'])('stops camera offsets after %s and restores shake on resume', async (pauseAction) => {
+    const { state, frame, key, drawBackground, mockWindow } = await setupGame(
+      (engine) => engine.startNewGame(0, false)
+    );
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.875);
+    state.shakeTimer = 0.5;
+    state.shakeIntensity = 8;
+    frame();
+    expect(drawBackground.mock.lastCall?.[3]).toBe(Math.round(state.cameraX) + 6);
+    expect(drawBackground.mock.lastCall?.[5]).toBe(Math.round(state.cameraY) + 6);
+    const timerBeforePause = state.shakeTimer;
+
+    if (pauseAction === 'pause key') key('KeyP');
+    else mockWindow.dispatchEvent(new Event('blur'));
+    for (const value of [0, 0.5, 0.875]) {
+      random.mockReturnValue(value);
+      frame();
+      expect(state.mode).toBe('paused');
+      expect(state.shakeTimer).toBe(timerBeforePause);
+      expect(drawBackground.mock.lastCall?.[3]).toBe(Math.round(state.cameraX));
+      expect(drawBackground.mock.lastCall?.[5]).toBe(Math.round(state.cameraY));
+    }
+
+    key('Enter');
+    frame();
+    expect(state.mode).toBe('playing');
+    frame();
+    expect(state.shakeTimer).toBeLessThan(timerBeforePause);
+    expect(drawBackground.mock.lastCall?.[3]).toBe(Math.round(state.cameraX) + 6);
+    expect(drawBackground.mock.lastCall?.[5]).toBe(Math.round(state.cameraY) + 6);
+  });
+
   it.each([false, true])('toggles the rendered camera offset and saves the choice (mobile = %s)', async (mobile) => {
     const saved = new Map<string, string>();
     const storage = {
@@ -307,6 +344,36 @@ describe('Screen shake controls', () => {
 });
 
 describe('Storage notices', () => {
+  it('retries a failed save while paused without resuming the game or advancing shake', async () => {
+    vi.useFakeTimers();
+    let raw: string | null = null;
+    const storage = {
+      getItem: vi.fn(() => raw),
+      setItem: vi.fn((_key: string, value: string) => { raw = value; }),
+    };
+    const { storageNotice, frame, key, state } = await setupGame(
+      (engine) => engine.startNewGame(0, false), false, storage
+    );
+    const { persistSaveData } = await import('../src/game/saveSystem');
+    const original = raw;
+    state.shakeTimer = 0.5;
+    key('KeyP');
+    frame();
+    expect(state.mode).toBe('paused');
+
+    storage.setItem.mockImplementationOnce(() => { throw new DOMException('Full', 'QuotaExceededError'); });
+    state.saveData.coins = 135;
+    persistSaveData(state.saveData);
+    expect(raw).toBe(original);
+    expect(storageNotice.textContent).toContain('将自动重试');
+
+    vi.advanceTimersByTime(1000);
+    frame();
+    expect(raw).toBe(JSON.stringify(state.saveData));
+    expect(state.mode).toBe('paused');
+    expect(state.shakeTimer).toBe(0.5);
+  });
+
   it('shows a startup fallback notice and keeps the unreadable original when play starts', async () => {
     vi.useFakeTimers();
     const storage = { getItem: vi.fn(() => '{broken'), setItem: vi.fn() };
@@ -339,6 +406,43 @@ describe('Storage notices', () => {
     vi.advanceTimersByTime(5000);
     persistSaveData(state.saveData);
     expect(storageNotice.textContent).toContain('存档保存失败');
+  });
+});
+
+describe('Focused native buttons', () => {
+  it.each(['Enter', 'NumpadEnter', 'Space'])(
+    'lets %s activate a toolbar button while paused without also sending game input', async (code) => {
+      const { state, frame, key, step, shakeButton, renderer, mockWindow } = await setupGame(
+        (engine) => engine.startNewGame(0, false)
+      );
+      mockWindow.dispatchEvent(new Event('blur'));
+      expect(state.mode).toBe('paused');
+
+      const press = key(code, false, shakeButton);
+      expect(press.defaultPrevented).toBe(false);
+      // Simulate the native click that the browser dispatches for this key.
+      shakeButton.dispatchEvent(new Event('click'));
+      frame();
+      expect(renderer().screenShakeEnabled).toBe(false);
+      expect(step.mock.lastCall![1]).toMatchObject({
+        confirmPressed: false, jumpPressed: false, jumpHeld: false,
+      });
+      expect(state.mode).toBe('paused');
+
+      key(code);
+      frame();
+      expect(state.mode).toBe('playing');
+    }
+  );
+
+  it('keeps Enter on a toolbar button from starting a game on the title screen', async () => {
+    const { state, frame, key, mobileShakeButton } = await setupGame(undefined, true);
+    key('Enter', false, mobileShakeButton);
+    frame();
+    expect(state.mode).toBe('title');
+    key('Enter');
+    frame();
+    expect(state.mode).toBe('playing');
   });
 });
 

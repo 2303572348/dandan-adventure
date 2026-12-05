@@ -14,11 +14,15 @@ import {
 
 const SAVE_STORAGE_KEY = 'dandan_adventure_save_v5';
 const SCREEN_SHAKE_STORAGE_KEY = 'dandan_adventure_screen_shake';
+const SAVE_RETRY_MS = 1000;
 
-export type StorageFailure = 'save-read' | 'save-corrupt' | 'save-write' | 'shake-write';
+export type StorageFailure =
+  | 'save-read' | 'save-corrupt' | 'save-write' | 'save-conflict' | 'save-invalid' | 'shake-write';
 
 let onStorageFailure: ((failure: StorageFailure) => void) | undefined;
 const temporarySaves = new WeakSet<SaveData>();
+const savedSlotContents = new WeakMap<SaveData, string | null>();
+const saveRetries = new WeakMap<SaveData, ReturnType<typeof setTimeout>>();
 
 export function setStorageFailureHandler(handler?: (failure: StorageFailure) => void): void {
   onStorageFailure = handler;
@@ -316,7 +320,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isValidSave(save: SaveData): boolean {
   const isCostume = (id: JettCostume) => JETT_COSTUMES.some((costume) => costume.id === id);
-  return [save.version, save.coins, save.highScore, save.jettAffinityXp].every(Number.isFinite)
+  return isRecord(save) && isRecord(save.weaponLevels) && isRecord(save.stats)
+    && [save.version, save.coins, save.highScore, save.jettAffinityXp].every(Number.isFinite)
     && [save.xiaoJingRescued, save.boughtTotem, save.boughtBento].every((value) => typeof value === 'boolean')
     && Array.isArray(save.clues) && save.clues.every((clue) => ALL_CLUE_IDS.includes(clue))
     && Array.isArray(save.unlockedWeapons) && save.unlockedWeapons.every((weapon) => ALL_WEAPONS.includes(weapon))
@@ -351,7 +356,10 @@ export function loadSaveData(): SaveData {
   } catch {
     return keepTemporarySave(def, 'save-read');
   }
-  if (raw == null) return def;
+  if (raw == null) {
+    savedSlotContents.set(def, null);
+    return def;
+  }
 
   let parsed: unknown;
   try {
@@ -373,6 +381,7 @@ export function loadSaveData(): SaveData {
     stats: { ...def.stats, ...partial.stats },
   };
   if (!isValidSave(save)) return keepTemporarySave(def, 'save-corrupt');
+  savedSlotContents.set(save, raw);
   if (save.campfireCheckpoint !== undefined && !getAdventureCheckpoint(save)) {
     delete save.campfireCheckpoint;
     persistSaveData(save);
@@ -382,11 +391,48 @@ export function loadSaveData(): SaveData {
 
 export function persistSaveData(save: SaveData): void {
   if (temporarySaves.has(save)) return;
+
+  // Retry the last requested snapshot, even if in-memory progress changes before the retry.
+  let raw: string;
+  let snapshot: SaveData;
   try {
-    getStorage()?.setItem(SAVE_STORAGE_KEY, JSON.stringify(save));
+    raw = JSON.stringify(save);
+    snapshot = JSON.parse(raw) as SaveData;
   } catch {
-    onStorageFailure?.('save-write');
+    onStorageFailure?.('save-invalid');
+    return;
   }
+  if (!isValidSave(snapshot) ||
+    (snapshot.campfireCheckpoint !== undefined && !getAdventureCheckpoint(snapshot))) {
+    onStorageFailure?.('save-invalid');
+    return;
+  }
+
+  clearTimeout(saveRetries.get(save));
+  saveRetries.delete(save);
+  writeSaveSnapshot(save, raw);
+}
+
+function writeSaveSnapshot(save: SaveData, raw: string): void {
+  try {
+    const storage = getStorage();
+    if (!storage) return;
+    const current = storage.getItem(SAVE_STORAGE_KEY) ?? null;
+    // For a fresh save with no loaded baseline, only an empty slot is safe.
+    if (current === (savedSlotContents.get(save) ?? null)) {
+      if (current !== raw) storage.setItem(SAVE_STORAGE_KEY, raw);
+      savedSlotContents.set(save, raw);
+      return;
+    }
+  } catch {
+    saveRetries.set(save, setTimeout(() => {
+      saveRetries.delete(save);
+      writeSaveSnapshot(save, raw);
+    }, SAVE_RETRY_MS));
+    onStorageFailure?.('save-write');
+    return;
+  }
+  onStorageFailure?.('save-conflict');
 }
 
 export function syncStateToSave(state: GameState): void {

@@ -178,7 +178,7 @@ export class GameRenderer {
 
     let shakeX = 0;
     let shakeY = 0;
-    if (this.screenShakeEnabled && state.shakeTimer > 0) {
+    if (this.screenShakeEnabled && state.mode !== 'paused' && state.shakeTimer > 0) {
       const mag = state.shakeIntensity * Math.min(1, state.shakeTimer * 6);
       shakeX = Math.round((Math.random() - 0.5) * 2 * mag);
       shakeY = Math.round((Math.random() - 0.5) * 2 * mag);

@@ -75,6 +75,12 @@ export class InputManager {
 
   private onKeyDown = (e: KeyboardEvent): void => {
     const code = e.code;
+    if (e.target instanceof HTMLButtonElement &&
+        (code === 'Enter' || code === 'NumpadEnter' || code === 'Space')) {
+      this.held.delete(code);
+      this.justPressed.delete(code);
+      return;
+    }
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'Tab'].includes(code)) {
       e.preventDefault();
     }
@@ -169,7 +175,7 @@ export class InputManager {
       restartPressed: wasPressed('KeyR') || vPressed('ultimate'),
       pausePressed: wasPressed('KeyP', 'Escape') || vPressed('pause'),
       confirmPressed:
-        wasPressed('Enter', 'Space') || this.mouseConfirmQueued || vPressed('confirm'),
+        wasPressed('Enter', 'NumpadEnter', 'Space') || this.mouseConfirmQueued || vPressed('confirm'),
     };
 
     this.justPressed.clear();
