@@ -42,7 +42,7 @@ export function drawDuoWorld(ctx: Ctx, s: GameState, cx: number, cy: number, red
   const { player: p, cat } = s;
   if (s.isHomestead) return;
   const t = reduced ? 0 : s.elapsedTime;
-  if (!s.isBossRush) for (const bell of CHIME_ROUTES[s.level.biome].bells) {
+  if (!s.isBossRush && !s.trial) for (const bell of CHIME_ROUTES[s.level.biome].bells) {
     const x = bell.x - cx;
     if (x < -24 || x > WORLD_VIEW_W + 24 || s.saveData.chimes.includes(bell.id)) continue;
     drawBell(ctx, Math.round(x), Math.round(bell.y - cy + Math.sin(t * 3) * 2), t);

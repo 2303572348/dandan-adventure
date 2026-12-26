@@ -6,6 +6,7 @@ export type Preferences = {
   holdAttack: boolean;
   quickText: boolean;
   compactMap: boolean;
+  trialGhost: boolean;
 };
 
 export const SETTINGS_KEY = 'dandan_options_v1';
@@ -14,11 +15,11 @@ export function readPreferences(): Preferences {
   const defaults: Preferences = {
     music: 65, effects: 75, muted: false,
     reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-    holdAttack: true, quickText: false, compactMap: true,
+    holdAttack: true, quickText: false, compactMap: true, trialGhost: true,
   };
   try {
     const data = JSON.parse(window.localStorage?.getItem(SETTINGS_KEY) ?? '{}');
-    for (const key of ['muted', 'reducedMotion', 'holdAttack', 'quickText', 'compactMap'] as const) {
+    for (const key of ['muted', 'reducedMotion', 'holdAttack', 'quickText', 'compactMap', 'trialGhost'] as const) {
       if (typeof data?.[key] === 'boolean') defaults[key] = data[key];
     }
     for (const key of ['music', 'effects'] as const) {

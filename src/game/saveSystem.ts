@@ -469,7 +469,7 @@ export function syncStateToSave(state: GameState): void {
 }
 
 export function evaluateAchievements(state: GameState, audio: GameAudioEvents): void {
-  if (state.practice) return;
+  if (state.practice || state.trial) return;
   syncStateToSave(state);
   const s = state.saveData;
   let unlockedAny = false;

@@ -269,6 +269,7 @@ export class TouchControlsController {
 
     // 5. Compact Quick Utility Pills!
     this.bindTapButton('btn-mob-swap', () => this.input.triggerVirtualTap('switchWeapon'));
+    this.bindTapButton('btn-mob-retry', () => this.input.triggerVirtualTap('ultimate'));
     this.bindTapButton('btn-mob-eat', () => this.input.triggerVirtualTap('eat'));
     this.bindTapButton('btn-mob-journal', () => this.input.triggerVirtualTap('journal'));
     this.bindTapButton('btn-mob-home', () => this.input.triggerVirtualTap('homestead'));
@@ -285,6 +286,7 @@ export class TouchControlsController {
 
   public syncWithState(state: GameState): void {
     if (this.destroyed) return;
+    document.body.classList.toggle('on-trial', !!state.trial);
     const showGamepad =
       this.enabled &&
       state.mode === 'playing' &&

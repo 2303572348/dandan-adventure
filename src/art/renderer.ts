@@ -2,6 +2,7 @@ import { drawJourney, drawVitals, plate } from './hud';
 import { drawActor, drawCompanion, drawHero, preloadActors } from './actors';
 import { drawCreature, preloadCreatures } from './creatures';
 import { drawTreasure } from './treasures';
+import { drawTrialHud, drawTrialWorld } from './trialArt';
 import { drawCounterHint, drawDuoWorld } from './duo';
 import { drawLandmark } from './landmarks';
 import { drawLedge, drawTerrain } from './terrain';
@@ -158,6 +159,7 @@ export class GameRenderer {
   public screenShakeEnabled = true;
   public compactMap = false;
   public reducedMotion = false;
+  public trialGhost = true;
   public nativeMenu = false;
 
   constructor() {
@@ -226,6 +228,7 @@ export class GameRenderer {
     this.drawXiaoJing(ctx, state, camX, camY, t);
 
     this.drawFootfall(ctx, state, camX, camY);
+    if (state.trial) drawTrialWorld(ctx, state, camX, camY, this.reducedMotion, this.trialGhost);
     drawDuoWorld(ctx, state, camX, camY, this.reducedMotion);
     if (state.cat.hugTimer <= 0) this.drawCatJett(ctx, state, camX, camY, t);
     this.drawDandan(ctx, state, camX, camY);
@@ -262,6 +265,10 @@ export class GameRenderer {
 
     const inWorld = state.mode === 'playing' && !state.dialogueQueue.length && !state.journalOpen &&
       !state.homesteadModal && !state.blessingChoices.length && state.bossIntroTimer <= 0;
+    if (state.trial) {
+      if (inWorld) drawTrialHud(ctx, state, touchMode);
+      return;
+    }
     if (inWorld) {
       this.drawWorldPromptsHD(ctx, state, camX, camY, t, touchMode);
       this.drawFloatingTextsHD(ctx, state, camX, camY);

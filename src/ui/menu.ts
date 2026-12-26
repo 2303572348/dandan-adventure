@@ -2,12 +2,14 @@ import { ALL_LEVELS, getAdventureCheckpoint, getAdventureResumeIndex } from '../
 import { BOSS_RUSH_WAVES } from '../game/bossRush';
 import { CLUE_META } from '../game/story';
 import { chimeCount } from '../game/windChimes';
+import { TRIALS } from '../game/trialCourses';
+import { formatTime, readTrialRecord, trialMedal } from '../game/trialRecords';
 import type { GameState } from '../game/types';
 import { preloadScene } from '../art/panorama';
 import { glyph, type Glyph } from './glyphs';
 import type { Preferences } from './preferences';
 
-type Page = 'title' | 'paused' | 'chapters' | 'arena' | 'settings' | 'guide';
+type Page = 'title' | 'paused' | 'chapters' | 'arena' | 'settings' | 'guide' | 'trials' | 'trial_finish';
 type Toggle = Exclude<keyof Preferences, 'music' | 'effects'>;
 export interface MenuActions {
   start: (index: number) => void;
@@ -16,6 +18,7 @@ export interface MenuActions {
   title: () => void;
   rush: () => void;
   practice: (index: number) => void;
+  trial: (index: number) => void;
   fullscreen: () => void;
   mute: () => void;
   shake: () => boolean;
@@ -82,7 +85,9 @@ export class GameMenu {
       light.append(mote);
     }
     root.addEventListener('click', this.onClick);
-    root.addEventListener('pointerover', this.onHover);
+    // A newly opened result panel can appear underneath a stationary mouse.
+    // Keep its default keyboard choice until the pointer actually moves.
+    root.addEventListener('pointermove', this.onHover);
     root.addEventListener('focusin', (event) => this.highlight(event.target, false));
     root.addEventListener('input', this.onInput);
     document.addEventListener('fullscreenchange', () => this.syncToggles());
@@ -96,11 +101,11 @@ export class GameMenu {
     const mode = this.state.mode;
     if (mode === this.lastMode) return;
     this.lastMode = mode;
-    const isMenu = mode === 'title' || mode === 'paused';
+    const isMenu = mode === 'title' || mode === 'paused' || mode === 'trial_finish';
     this.root.hidden = !isMenu;
     document.body.classList.toggle('on-title', mode === 'title');
     document.body.classList.toggle('on-menu', isMenu);
-    if (mode === 'title' || mode === 'paused') {
+    if (isMenu) {
       this.selected = this.state.selectedTitleLevel;
       this.render(mode);
       if (mode === 'title') preloadScene(ALL_LEVELS[this.selected].biome);
@@ -149,6 +154,7 @@ export class GameMenu {
         ${menuItem('chapters', 'map', '选择关卡')}
         ${menuItem('home', 'house', '星露农舍')}
         ${menuItem('arena', 'crown', '守护者挑战')}
+        ${menuItem('trials', 'bell', '风铃竞速')}
       </nav>
       </div>
       ${this.tools()}
@@ -160,15 +166,57 @@ export class GameMenu {
   }
 
   private pausePage() {
+    const run = this.state.trial;
     return `<section class="pause-panel">
       <p class="overline">${this.state.level.shortName}</p>
       <h2>游戏暂停</h2>
       <nav class="journey-list" data-navigation aria-label="暂停菜单">
         ${menuItem('resume', 'play', '继续游戏')}
-        ${menuItem('guide', 'book', '操作指南')}
+        ${run ? menuItem(`trial:${run.course}`, 'retry', '重新起跑') : menuItem('guide', 'book', '操作指南')}
         ${menuItem('settings', 'gear', '游戏设置')}
-        ${menuItem('chapters', 'map', '选择关卡')}
+        ${run ? menuItem('trials', 'flag', '更换赛道') : menuItem('chapters', 'map', '选择关卡')}
         ${this.state.isHomestead ? '' : menuItem('home', 'house', '回到农舍')}
+        ${menuItem('title', 'back', '返回标题')}
+      </nav>
+    </section>`;
+  }
+
+  private trialsPage() {
+    const cards = TRIALS.map((r, i) => {
+      const record = readTrialRecord(i);
+      const medal = record ? trialMedal(i, record.ticks) : '';
+      return `<button class="chapter race-card" type="button" data-action="trial:${i}">
+        <img src="./art/${r.biome}.webp" alt="" draggable="false">
+        <span class="chapter-number">0${i + 1}　${r.difficulty}</span>
+        <i class="chapter-bells">${glyph('bell')}${r.bells.length}</i>
+        <strong>${r.title}</strong>
+        <small>${record ? `${medal}　${formatTime(record.ticks)} 秒` : `金牌目标　${r.medals[0]} 秒`}</small>
+      </button>`;
+    }).join('');
+    return `<div class="chapter-grid" data-navigation>${cards}</div>
+      <p class="race-help">${glyph('paw')}依次碰响风铃，补满接力跳和冲刺。落水或掉进岩浆会加 2 秒，回到上一枚风铃。</p>`;
+  }
+
+  private trialResult() {
+    const run = this.state.trial!;
+    const r = TRIALS[run.course];
+    const medal = trialMedal(run.course, run.ticks);
+    const diff = run.previous ? run.ticks - run.previous.ticks : null;
+    const desc = !run.saved && run.improved ? '浏览器未能保存纪录'
+      : diff === null ? '第一次完赛' : diff === 0 ? '追平个人纪录'
+      : diff < 0 ? `刷新纪录　快了 ${formatTime(-diff)} 秒` : `离最佳还差 ${formatTime(diff)} 秒`;
+    const next = run.course + 1;
+    return `<section aria-label="竞速成绩" class="race-result">
+      <div class="race-ribbon" data-medal="${medal}">${glyph('bell')}</div>
+      <p class="overline">${r.title}　·　${medal}</p>
+      <h2>${formatTime(run.ticks)}<small> 秒</small></h2>
+      <p class="record-note">${desc}</p>
+      <p class="race-stats">风铃 ${run.splits.length} / ${r.bells.length}　·　${run.falls ? `失足 ${run.falls} 次　+${run.falls * 2} 秒` : '全程零失足'}</p>
+      <div class="medal-row">${r.medals.map((t, i) => `<span class="${run.ticks <= t * 60 ? 'earned' : ''}">${['金','银','铜'][i]}牌 ${t} 秒</span>`).join('')}</div>
+      <nav class="journey-list" aria-label="继续竞速" data-navigation>
+        ${menuItem(`trial:${run.course}`, 'retry', '再跑一次')}
+        ${next < TRIALS.length ? menuItem(`trial:${next}`, 'next', '下一条赛道', TRIALS[next].title) : menuItem('home', 'house', '回到农舍')}
+        ${menuItem('trials', 'flag', '选择赛道')}
         ${menuItem('title', 'back', '返回标题')}
       </nav>
     </section>`;
@@ -207,22 +255,24 @@ export class GameMenu {
       ${option('pref:holdAttack', '长按连续攻击', p.holdAttack)}
       ${option('pref:quickText', '对白直接显示全文', p.quickText)}
       ${option('pref:compactMap', '精简小地图', p.compactMap)}
+      ${option('pref:trialGhost', '跟随最佳竞速影子', p.trialGhost)}
       ${option('shake', '镜头震动', this.actions.shake())}
       ${option('pref:reducedMotion', '减少动效与闪光', p.reducedMotion)}
       ${this.actions.touch() !== null ? option('touch', '显示触屏按键', !!this.actions.touch()) : ''}
       </div>`;
   }
 
-  private subPage(page: Exclude<Page, 'title' | 'paused'>) {
+  private subPage(page: Exclude<Page, 'title' | 'paused' | 'trial_finish'>) {
     const [title, note] = {
       chapters: ['选择关卡', `小井的信物　${this.state.player.clues.length} / 6`],
       arena: ['守护者挑战', '任选对手练习，练习不影响冒险进度'],
+      trials: ['风铃竞速', '个人纪录保存在本机，冒险进度独立保留'],
       settings: ['游戏设置', ''],
       guide: ['操作指南', ''],
     }[page];
     const body = page === 'guide' ? `<div class="guide-grid">${GUIDE.map(([key, name, info]) =>
       `<div><kbd>${key}</kbd><span><strong>${name}</strong><small>${info}</small></span></div>`).join('')}</div>`
-      : page === 'settings' ? this.settingsPage() : this.selectPage(page === 'arena');
+      : page === 'settings' ? this.settingsPage() : page === 'trials' ? this.trialsPage() : this.selectPage(page === 'arena');
     return `<section class="sub-panel ${page}-panel" aria-label="${title}">
       <header>${iconButton('back', 'back', '返回')}<h2>${title}</h2><span>${note}</span></header>
       ${body}
@@ -233,8 +283,9 @@ export class GameMenu {
     this.page = page;
     this.root.dataset.page = page;
     this.content.innerHTML = page === 'title' ? this.mainPage()
-      : page === 'paused' ? this.pausePage() : this.subPage(page);
-    const initial = focusId ?? (page === 'chapters' ? `level:${this.selected}` : null);
+      : page === 'paused' ? this.pausePage() : page === 'trial_finish' ? this.trialResult() : this.subPage(page);
+    const initial = focusId ?? (page === 'chapters' ? `level:${this.selected}`
+      : page === 'trials' ? `trial:${this.state.trial?.course ?? 0}` : null);
     const button = (initial && this.content.querySelector<HTMLButtonElement>(`[data-action="${initial}"]`))
       || this.content.querySelector<HTMLElement>('[data-navigation] button, [data-navigation] input')
       || this.content.querySelector<HTMLElement>('button');
@@ -279,13 +330,14 @@ export class GameMenu {
       case 'mute': case 'pref:muted': a.mute(); this.syncToggles(); return;
       case 'touch': a.toggleTouch(); button?.setAttribute('aria-pressed', String(a.touch())); return;
       case 'shake': a.toggleShake(); button?.setAttribute('aria-pressed', String(a.shake())); return;
-      case 'back': this.render(this.state.mode === 'paused' ? 'paused' : 'title', this.previousFocus); return;
+      case 'back': this.render(this.state.mode === 'paused' ? 'paused'
+        : this.state.mode === 'trial_finish' ? 'trial_finish' : 'title', this.previousFocus); return;
       case 'title': a.title(); break;
       case 'start': a.start(this.selected); break;
       case 'home': a.home(); break;
       case 'resume': a.resume(); break;
       case 'rush': a.rush(); break;
-      case 'settings': case 'guide': case 'arena': case 'chapters':
+      case 'settings': case 'guide': case 'arena': case 'chapters': case 'trials':
         this.previousFocus = id;
         this.render(id);
         return;
@@ -294,7 +346,8 @@ export class GameMenu {
         const index = Number(value);
         if (kind === 'level' && ALL_LEVELS[index]) a.start(index);
         if (kind === 'practice' && BOSS_RUSH_WAVES[index]) a.practice(index);
-        if (kind === 'pref' && ['reducedMotion', 'quickText', 'holdAttack', 'compactMap'].includes(value)) {
+        if (kind === 'trial' && TRIALS[index]) a.trial(index);
+        if (kind === 'pref' && ['reducedMotion', 'quickText', 'holdAttack', 'compactMap', 'trialGhost'].includes(value)) {
           const key = value as Toggle;
           this.prefs[key] = !this.prefs[key];
           a.preferencesChanged();
@@ -307,6 +360,10 @@ export class GameMenu {
 
   navigate(code: string) {
     const isRoot = this.page === 'title' || this.page === 'paused';
+    if (this.page === 'trial_finish' && code === 'Escape') return this.act('trials');
+    if (this.state.trial && (this.page === 'trial_finish' || this.page === 'paused') && code === 'KeyR') {
+      return this.act(`trial:${this.state.trial.course}`);
+    }
     if (code === 'Escape' || code === 'KeyP') {
       if (!isRoot) this.act('back');
       else if (this.page === 'paused') this.act('resume');
@@ -315,13 +372,14 @@ export class GameMenu {
     if (code === 'KeyM') return this.act('mute');
     if (isRoot && code === 'KeyB') return this.act('home');
     const digit = /^(?:Digit|Numpad)([1-6])$/.exec(code);
-    if (digit && (isRoot || this.page === 'chapters' || this.page === 'arena')) {
+    if (digit && (isRoot || this.page === 'chapters' || this.page === 'arena' || this.page === 'trials')) {
       const i = Number(digit[1]) - 1;
       if (this.page === 'title') {
         this.selected = i;
         this.render('chapters', `level:${i}`);
         this.previousFocus = 'chapters';
-      } else this.act(`${this.page === 'arena' ? 'practice' : 'level'}:${i}`);
+      } else if (this.page === 'trials' || (this.page === 'paused' && this.state.trial)) this.act(`trial:${i}`);
+      else this.act(`${this.page === 'arena' ? 'practice' : 'level'}:${i}`);
       return;
     }
     const entries = Array.from(this.content.querySelectorAll<HTMLElement>('[data-navigation] button,[data-navigation] input'));
@@ -358,7 +416,8 @@ export class GameMenu {
     if (event.code === 'Tab') return;
     if (event.target instanceof HTMLButtonElement && ['Space', 'Enter', 'NumpadEnter'].includes(event.code)
       && !event.target.closest('[data-navigation]')) return;
-    if (!/^(?:Arrow(?:Left|Right|Up|Down)|Key[WASDJPBM]|Digit[1-6]|Numpad[1-6]|NumpadEnter|Space|Escape|Enter)$/.test(event.code)) return;
+    if (!/^(?:Arrow(?:Left|Right|Up|Down)|Key[WASDJPBMR]|Digit[1-6]|Numpad[1-6]|NumpadEnter|Space|Escape|Enter)$/.test(event.code)) return;
+    if (event.code === 'KeyR' && (!this.state.trial || (this.page !== 'trial_finish' && this.page !== 'paused'))) return;
     event.preventDefault();
     if (!event.repeat || event.code.startsWith('Arrow')) this.navigate(event.code);
   };

@@ -1,3 +1,5 @@
+import type { TimeTrial } from './timeTrial';
+
 // Native HD canvas resolution (1280x720) with crisp 3x zoomed pixel-art world!
 export const HD_WIDTH = 1280;
 export const HD_HEIGHT = 720;
@@ -54,6 +56,7 @@ export type GameMode =
   | 'title'
   | 'playing'
   | 'paused'
+  | 'trial_finish'
   | 'stage_clear'
   | 'victory'
   | 'gameover';
@@ -866,6 +869,7 @@ export interface GameState {
   isHomestead: boolean;
   isBossRush: boolean;
   practice: { wave: number; returnProgress: PersistentProgress } | null;
+  trial: TimeTrial | null;
   bossRushWave: number; // 0..5 (6 bosses!)
   bossRushTimer: number;
   bossRushTookDamage: boolean;

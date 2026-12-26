@@ -4,7 +4,7 @@ import { applyBlessingChoice } from './game/blessings';
 import { isBossKind } from './game/combat';
 import {
   createTitleState, enterHomestead, extractProgress, pauseOnFocusLoss, startBossPractice,
-  startBossRush, startNewGame, startSelectedTitleLevel, stepGame,
+  startBossRush, startNewGame, startSelectedTitleLevel, startTimeTrial, stepGame,
 } from './game/gameEngine';
 import { handleHomesteadButton } from './game/homestead';
 import { loadScreenShakeEnabled, persistScreenShakeEnabled, setStorageFailureHandler, type StorageFailure } from './game/saveSystem';
@@ -83,6 +83,7 @@ function applySettings(write = true) {
   if (mobMuteBtn) mobMuteBtn.textContent = prefs.muted ? '静音' : '♪';
   document.body.classList.toggle('reduce-motion', prefs.reducedMotion);
   renderer.compactMap = prefs.compactMap;
+  renderer.trialGhost = prefs.trialGhost;
   renderer.reducedMotion = prefs.reducedMotion;
   menu?.syncToggles();
   dirty = true;
@@ -164,9 +165,16 @@ if (menuElement) {
       const carry = extractProgress(state);
       enter(createTitleState(carry.saveData, carry));
     },
-    resume: () => { resetInputs(); state.mode = 'playing'; simulation.reset(); dirty = true; },
+    resume: () => {
+      resetInputs();
+      state.mode = 'playing';
+      touchControls?.syncWithState(state);
+      simulation.reset();
+      dirty = true;
+    },
     rush: () => enter(startBossRush(extractProgress(state)), { bossIntro: true }),
     practice: (wave) => enter(startBossPractice(wave, extractProgress(state)), { bossIntro: true }),
+    trial: (index) => enter(startTimeTrial(index, extractProgress(state, false)), { windChime: true }),
     mute: toggleMute, fullscreen: toggleFullscreen, shake: () => renderer.screenShakeEnabled, toggleShake,
     touch: () => touchControls?.isEnabled() ?? null,
     toggleTouch: () => { resetInputs(); touchControls?.toggleManual(); fitCanvasSize(); },
@@ -219,8 +227,10 @@ function tick(dt: number): void {
     }
     routeClick(snapshot, events);
     const before = state.mode;
+    const oldRun = state.trial;
     const audioEvents = stepGame(state, snapshot, dt);
-    if (state.mode !== before || (defendingMenu && !state.dialogueQueue.length && !state.blessingChoices.length && !state.homesteadModal && !state.journalOpen)) resetInputs();
+    if (state.mode !== before || state.trial !== oldRun ||
+        (defendingMenu && !state.dialogueQueue.length && !state.blessingChoices.length && !state.homesteadModal && !state.journalOpen)) resetInputs();
     sound.playEvents({ ...events, ...audioEvents });
     dirty = true;
     menu?.sync();

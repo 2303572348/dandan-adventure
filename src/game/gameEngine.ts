@@ -42,7 +42,10 @@ import {
 } from './mushroomSystem';
 import { dropThroughPlatform, isSolidTile, moveAndCollide, rectsOverlap } from './physics';
 import { updateWindChimes } from './windChimes';
+import { buildTrialLevel } from './trialCourses';
+import { checkTrialGate, makeTrial, recordPosition, rescueRunner } from './timeTrial';
 import {
+  createDefaultSaveData,
   createPracticeSave,
   evaluateAchievements,
   getJettAffinityLevel,
@@ -98,9 +101,10 @@ import {
 
 const CHECKPOINT_SPAWN_Y_OFFSET = -4;
 
-export function extractProgress(state: GameState): PersistentProgress {
+export function extractProgress(state: GameState, flush = true): PersistentProgress {
+  if (state.trial) return state.trial.returnProgress;
   if (state.practice) return state.practice.returnProgress;
-  syncStateToSave(state);
+  if (flush) syncStateToSave(state);
   return {
     clues: [...state.player.clues],
     unlockedWeapons: [...state.player.unlockedWeapons],
@@ -408,6 +412,7 @@ function buildStateFromLevel(
     isHomestead,
     isBossRush: Boolean(opts?.isBossRush),
     practice: null,
+    trial: null,
     bossRushWave: 0,
     bossRushTimer: 0,
     bossRushTookDamage: false,
@@ -587,6 +592,17 @@ export function startNewGame(
   carry?: PersistentProgress
 ): GameState {
   return createGameState(levelIndex, 'playing', carry, playIntro);
+}
+
+export function startTimeTrial(course: number, carry: PersistentProgress): GameState {
+  const level = buildTrialLevel(course);
+  const save = createPracticeSave(createDefaultSaveData());
+  save.equippedCostume = carry.saveData?.equippedCostume ?? 'none';
+  const s = buildStateFromLevel(level, 'playing', save);
+  s.stageBannerTimer = 0;
+  s.trial = makeTrial(course, carry);
+  recordPosition(s.trial, s.player);
+  return s;
 }
 
 export function advanceToNextLevel(prev: GameState): GameState {
@@ -1211,6 +1227,7 @@ function updatePlayer(
     player.liftTimer = 0;
   }
   if (moveRes.inWater || moveRes.inLava || player.y > level.heightTiles * TILE_SIZE + 20) {
+    if (state.trial) return rescueRunner(state, audio);
     const isLava = moveRes.inLava;
     for (let i = 0; i < 12; i++) {
       state.particles.push({
@@ -1499,6 +1516,7 @@ export function stepGame(
 ): GameAudioEvents {
   const audio: GameAudioEvents = {};
   const dt = Math.min(0.05, Math.max(0, rawDt));
+  if (state.mode === 'trial_finish') return audio;
   state.elapsedTime += dt;
 
   if (
@@ -1679,7 +1697,7 @@ export function stepGame(
     return audio;
   }
 
-  if (input.journalPressed) {
+  if (input.journalPressed && !state.trial) {
     state.journalOpen = !state.journalOpen;
     return audio;
   }
@@ -1697,6 +1715,40 @@ export function stepGame(
     const fresh = enterHomestead(extractProgress(state));
     Object.assign(state, fresh);
     audio.jump = true;
+    return audio;
+  }
+
+  if (state.trial) {
+    const run = state.trial;
+    if (input.restartPressed) {
+      Object.assign(state, startTimeTrial(run.course, run.returnProgress));
+      audio.switchClick = true;
+      return audio;
+    }
+    if (dt === 0) return audio;
+    if (!run.ticks && !(input.left || input.right || input.jumpPressed || input.dashPressed)) {
+      state.player.animTime += dt;
+      state.cat.animTime += dt;
+      return audio;
+    }
+    // The same 60 Hz input clock drives motion, platform phase, splits and
+    // the ghost. No combat, adventure pickups, or adventure writes in a race.
+    run.ticks++;
+    const controls = {
+      ...input, attackPressed: false, ultimatePressed: false, switchWeaponPressed: false,
+      selectSlot: null, interactPressed: false, eatPressed: false,
+    };
+    bufferActions(state.player, controls, dt);
+    updateMovingPlatforms(state, dt);
+    updateUpdrafts(state, dt);
+    const falls = run.falls;
+    updatePlayer(state, controls, dt, audio);
+    if (falls === run.falls) {
+      checkTrialGate(state, audio);
+      updateCatCompanion(state, dt, audio);
+    }
+    updateEffects(state, dt);
+    updateCamera(state, falls === run.falls ? dt : Infinity);
     return audio;
   }
 

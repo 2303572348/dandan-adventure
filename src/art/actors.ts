@@ -151,7 +151,7 @@ export function drawHero(ctx: Context, atlas: SpriteAtlas, state: GameState, cam
   const [sheet, pose, angle] = playerPose(p, landing, state.isHomestead);
   const [, top, , h, pivot, handX, handY] = frames[sheet][pose];
   const scale = sheet === 'moves' ? .093 : .087;
-  const unarmed = state.isHomestead || p.hugTimer > 0 || p.eatTimer > 0 ||
+  const unarmed = state.trial || state.isHomestead || p.hugTimer > 0 || p.eatTimer > 0 ||
     p.hurtTimer > 0 || (sheet === 'moves' && pose >= 7) || state.mode === 'gameover';
   ctx.save();
   ctx.translate(p.x + p.w / 2 - camX, p.y + p.h - camY);

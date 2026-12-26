@@ -27,7 +27,7 @@ export function chimeCount(found: readonly number[], biome: BiomeId): number {
 }
 
 export function updateWindChimes(state: GameState, audio: GameAudioEvents) {
-  if (state.isHomestead || state.isBossRush || state.mode !== 'playing') return;
+  if (state.isHomestead || state.isBossRush || state.trial || state.mode !== 'playing') return;
   const { player: p, level: { biome }, saveData: { chimes } } = state;
   const route = CHIME_ROUTES[biome];
   for (const bell of route.bells) {
