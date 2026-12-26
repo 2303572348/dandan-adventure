@@ -205,7 +205,8 @@
         filter: brightness(1.08);
       }
 
-      .action-btn.muted {
+      .action-btn.muted,
+      .action-btn[aria-pressed="false"] {
         background: linear-gradient(180deg, #9a6650 0%, #734836 100%);
         border-color: #422518;
         box-shadow: inset 0 1px 0 #c78d73;
@@ -223,6 +224,28 @@
         box-shadow: inset 0 1px 0 #8ccbf7;
       }
 
+      .storage-notice {
+        position: fixed;
+        top: calc(var(--safe-top) + 8px);
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 45;
+        width: max-content;
+        max-width: min(480px, calc(100vw - var(--safe-left) - var(--safe-right) - 20px));
+        pointer-events: none;
+      }
+
+      .storage-notice:not(:empty) {
+        padding: 7px 12px;
+        border: 1px solid #e6b863;
+        border-radius: 8px;
+        background: #3b2519;
+        color: #fff0c8;
+        font-size: 14px;
+        line-height: 1.4;
+        text-align: center;
+      }
+
       /* ========================================================
          MOBILE QUICK UTILITY BAR (Bottom-Center in Landscape, Top in Portrait — ZERO HUD overlap!)
          ======================================================== */
@@ -234,6 +257,9 @@
         transform: translateX(-50%);
         z-index: 35;
         gap: 5px;
+        flex-wrap: wrap;
+        width: max-content;
+        max-width: calc(100vw - var(--safe-left) - var(--safe-right) - 8px);
         align-items: center;
         justify-content: center;
         padding: 4px 8px;
@@ -271,8 +297,14 @@
         transform-origin: bottom right;
       }
 
-      #mobile-quickbar.active {
+      #mobile-quickbar.active,
+      #mobile-quickbar.settings-visible {
         display: flex;
+      }
+
+      #mobile-quickbar:not(.settings-visible) #btn-mob-shake,
+      #mobile-quickbar:not(.active) .mob-pill:not(#btn-mob-shake) {
+        display: none;
       }
 
       .mob-pill {
@@ -292,6 +324,15 @@
       .mob-pill.pressed {
         transform: scale(0.92);
         filter: brightness(1.12);
+      }
+
+      #btn-mob-shake {
+        min-height: 32px;
+      }
+
+      #btn-mob-shake[aria-pressed="false"] {
+        background: #784d3a;
+        color: #fff5d8;
       }
 
       /* Gentle Rotate-to-Landscape Hint Pill (Portrait only, tap to dismiss!) */
@@ -527,7 +568,7 @@
         }
       }
     </style>
-    <script type="module" crossorigin src="./assets/index-DvpfSlmz.js"></script>
+    <script type="module" crossorigin src="./assets/index-BWZ7B1vc.js"></script>
   </head>
   <body>
     <div class="stage-shell">
@@ -539,6 +580,7 @@
         <button id="btn-mob-pause" class="mob-pill" type="button">⏸ 暂停</button>
         <button id="btn-mob-mute" class="mob-pill" type="button">♪</button>
         <button id="btn-mob-fs" class="mob-pill" type="button">⛶</button>
+        <button id="btn-mob-shake" class="mob-pill" type="button" aria-label="镜头震动" aria-pressed="true">镜头震动：开</button>
       </div>
       <div class="canvas-frame">
         <div class="canvas-inner">
@@ -548,7 +590,7 @@
       <div id="rotate-hint">横屏视野更大 · 点此收起</div>
 
       <!-- Desktop Keyboard Legend & Quick Toggles -->
-      <div class="controls-bar">
+      <div id="controls-bar" class="controls-bar">
         <span class="key-group"><kbd>AD</kbd> 移动</span>
         <span class="key-group"><kbd>Space</kbd> 跳跃</span>
         <span class="key-group"><kbd>J</kbd>/<kbd>左键</kbd> 三连击(空中<kbd>S+J</kbd>下劈)</span>
@@ -561,10 +603,13 @@
         <span class="key-group"><kbd>B</kbd> 星露农舍</span>
         <span class="key-group"><kbd>Tab</kbd> 手账</span>
         <button id="sound-toggle" class="action-btn" type="button">♪ 音乐: 开 (M)</button>
+        <button id="shake-toggle" class="action-btn" type="button" aria-label="镜头震动" aria-pressed="true">镜头震动：开</button>
         <button id="mobile-toggle" class="action-btn mobile-btn" type="button" hidden>📱 手机触控</button>
         <button id="fullscreen-toggle" class="action-btn fs" type="button">⛶ 全屏</button>
       </div>
     </div>
+
+    <div id="storage-notice" class="storage-notice" role="status"></div>
 
     <!-- Mobile Ergonomic Multi-Touch Virtual Gamepad -->
     <div id="touch-gamepad">
@@ -587,6 +632,6 @@
         <button id="btn-touch-attack" class="tbtn" type="button">⚔<span class="sub">连击</span></button>
       </div>
     </div>
-
+
   </body>
 </html>
