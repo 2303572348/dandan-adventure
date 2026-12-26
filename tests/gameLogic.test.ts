@@ -11,6 +11,7 @@ import {
   startBossPractice,
   startBossRush,
   startNewGame,
+  startSelectedTitleLevel,
   stepGame,
 } from '../src/game/gameEngine';
 import { handleHomesteadButton } from '../src/game/homestead';
@@ -68,6 +69,44 @@ function makeProjectile(overrides: Partial<Projectile> = {}): Projectile {
 }
 
 describe('蛋蛋与 Jett 的配合', () => {
+  it('农舍的信箱优先于拥抱，团聚后有小井的新便条', () => {
+    const home = enterHomestead();
+    stepGame(home, emptyInput({ interactPressed: true }), 1 / 60);
+    expect(home.dialogueQueue[0].speaker).toBe('letter');
+    expect(home.player.hugTimer).toBe(0);
+    const after = enterHomestead();
+    after.saveData.xiaoJingRescued = true;
+    stepGame(after, emptyInput({ interactPressed: true }), 1 / 60);
+    expect(after.dialogueQueue[0].text).toContain('另外六页');
+  });
+
+  it('暂回标题再出发，保留已经携带的祝福、图腾、红菇和分数', () => {
+    const run = startNewGame(0, false);
+    run.player.hasTotem = true;
+    run.player.pouch.push('red');
+    run.player.blessings.push('iron_shell');
+    run.player.score = 790;
+    const carry = extractProgress(run);
+    const resumed = startSelectedTitleLevel(createTitleState(carry.saveData, carry));
+    expect(resumed.player).toMatchObject({
+      hasTotem: true, pouch: ['red'], blessings: ['iron_shell'], score: 790, maxHp: 12,
+    });
+  });
+
+  it('亲密度已满和手上有图腾时不会重复扣金币，也不接受未知的农舍选项', () => {
+    const home = enterHomestead();
+    home.player.hasTotem = true;
+    home.saveData.xiaoJingRescued = true;
+    home.saveData.jettAffinityXp = 210;
+    home.saveData.coins = home.player.coins = 200;
+    const before = structuredClone(home.saveData);
+    for (const id of ['feed_jett', 'buy_totem', 'bgm:unknown', 'ultimate:constructor', 'launch_stage:', 'launch_stage:0.1']) {
+      expect(handleHomesteadButton(home, id, {})).toEqual({ type: 'handled' });
+    }
+    expect(home.saveData).toEqual(before);
+    expect(home.player.coins).toBe(200);
+  });
+
   it('空中接力一次，按住不会反复触发，落地重新获得', () => {
     const state = startNewGame(0, false);
     stepFrames(state, 22, i => emptyInput({ jumpPressed: i === 0, jumpHeld: i < 21 }));

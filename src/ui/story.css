@@ -118,11 +118,13 @@
 }
 @media (orientation: portrait) {
   .talk-panel { --face: min(33vw,16dvh); font-size:clamp(15px,3.8vw,24px); width:94%; left:3%; padding:1em 1.15em 1.9em; top:94%; bottom:auto; }
+  #story-layer.talk-scene .talk-panel { position: fixed; top: auto; bottom: max(var(--safe-bottom),5dvh); }
+  #story-layer.letter-scene { position: fixed; }
+  .letter-scene .skip-talk,.talk-scene .skip-talk { position: fixed; top: max(var(--safe-top),3dvh); bottom: auto; }
   .talk-panel.with-portrait { padding-left:1.15em; }
   .talk-panel .cast { top: calc(var(--face) * -.86); bottom:auto; left:auto; right:1.2em; }
   .talk-panel small { font-size:.8em; }
-  .skip-talk { top:auto; bottom:104%; }
-  .letter-scene .talk-panel { font-size: clamp(14px,3.9vw,23px); width:92%; top:68%; }
+  .letter-scene .talk-panel { font-size: clamp(14px,3.9vw,23px); width:92%; top:50%; }
   .log-book { gap: .9em; font-size: clamp(14px,3.75vw,21px); }
   .log-book header { gap:.85em; }
   .log-book header h2 { font-size:1.35em; }

@@ -160,7 +160,10 @@ if (menuElement) {
       } else enter(startNewGame(index, true, extractProgress(state)), { jump: true });
     },
     home: () => enter(enterHomestead(extractProgress(state)), { jump: true }),
-    title: () => enter(createTitleState(extractProgress(state).saveData)),
+    title: () => {
+      const carry = extractProgress(state);
+      enter(createTitleState(carry.saveData, carry));
+    },
     resume: () => { resetInputs(); state.mode = 'playing'; simulation.reset(); dirty = true; },
     rush: () => enter(startBossRush(extractProgress(state)), { bossIntro: true }),
     practice: (wave) => enter(startBossPractice(wave, extractProgress(state)), { bossIntro: true }),

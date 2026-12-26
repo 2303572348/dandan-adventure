@@ -5,6 +5,7 @@ import {
   getWeaponDisplayName,
   JETT_COSTUMES,
   JETT_ULTIMATES,
+  JUKEBOX_TRACKS,
   persistSaveData,
   WEAPON_UPGRADES,
 } from './saveSystem';
@@ -272,7 +273,7 @@ export function handleHomesteadButton(
   // 2. Jett Nest: Feed 小鱼干, Buy/Equip 5 Costumes, Switch [R] Ultimate!
   if (buttonId === 'feed_jett') {
     const cost = 25;
-    if (save.coins < cost) return { type: 'handled' };
+    if (save.coins < cost || getJettAffinityLevel(save.jettAffinityXp) >= 5) return { type: 'handled' };
     save.coins -= cost;
     player.coins = save.coins;
     save.jettAffinityXp += 30;
@@ -324,7 +325,7 @@ export function handleHomesteadButton(
 
   if (buttonId.startsWith('ultimate:')) {
     const uid = buttonId.slice('ultimate:'.length) as JettUltimateKind;
-    if (!JETT_ULTIMATES[uid]) return { type: 'handled' };
+    if (!Object.hasOwn(JETT_ULTIMATES, uid)) return { type: 'handled' };
     save.equippedUltimate = uid;
     player.ultimateKind = uid;
     audio.switchWeapon = true;
@@ -334,7 +335,7 @@ export function handleHomesteadButton(
 
   // 3. Xiao Jing's Stall: Buy Totem, Buy Bento, Scold Chatterbox!
   if (buttonId === 'buy_totem') {
-    if (!save.xiaoJingRescued || save.boughtTotem || save.coins < 90) return { type: 'handled' };
+    if (!save.xiaoJingRescued || save.boughtTotem || player.hasTotem || save.coins < 90) return { type: 'handled' };
     save.coins -= 90;
     player.coins = save.coins;
     save.boughtTotem = true;
@@ -380,6 +381,7 @@ export function handleHomesteadButton(
   // 4. Jukebox BGM selection
   if (buttonId.startsWith('bgm:')) {
     const track = buttonId.slice('bgm:'.length) as BgmTrackId;
+    if (!JUKEBOX_TRACKS.some(entry => entry.id === track)) return { type: 'handled' };
     save.jukeboxTrack = track;
     audio.switchWeapon = true;
     persistSaveData(save);
@@ -393,10 +395,10 @@ export function handleHomesteadButton(
   }
 
   if (buttonId.startsWith('launch_stage:')) {
-    const idx = Number(buttonId.slice('launch_stage:'.length));
-    if (!Number.isNaN(idx) && idx >= 0 && idx <= 5) {
+    const raw = buttonId.slice('launch_stage:'.length);
+    if (/^[0-5]$/.test(raw)) {
       state.homesteadModal = null;
-      return { type: 'launch_stage', stageIndex: idx };
+      return { type: 'launch_stage', stageIndex: Number(raw) };
     }
   }
 

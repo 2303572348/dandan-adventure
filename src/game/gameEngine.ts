@@ -55,6 +55,7 @@ import {
   CLUE_DIALOGUE,
   FARM_LETTER,
   getSealMissingDialogue,
+  HOME_LETTER,
   HOMECOMING_DIALOGUE,
   LEVEL_INTRO_DIALOGUE,
   SEAL_UNLOCK_DIALOGUE,
@@ -496,10 +497,10 @@ export function createGameState(
   });
 }
 
-export function createTitleState(save = loadSaveData()): GameState {
+export function createTitleState(save = loadSaveData(), carry?: PersistentProgress): GameState {
   const levelIndex = getAdventureCheckpoint(save)?.levelIndex ??
     getAdventureResumeIndex(save.clues, save.xiaoJingRescued) ?? 0;
-  return buildStateFromLevel(getLevelDefinition(levelIndex), 'title', save, undefined, {
+  return buildStateFromLevel(getLevelDefinition(levelIndex), 'title', save, carry, {
     playIntroDialogue: false,
   });
 }
@@ -809,7 +810,13 @@ function updateClues(state: GameState, dt: number, audio: GameAudioEvents): void
 function handleInteractKey(state: GameState, audio: GameAudioEvents): void {
   const { player, level } = state;
 
-  // Priority 0: Homestead Station Interaction!
+  if (findNearbyMailbox(state)) {
+    state.dialogueQueue.push(state.isHomestead && state.saveData.xiaoJingRescued ? HOME_LETTER : FARM_LETTER);
+    state.dialogueCharCount = 0;
+    audio.switchClick = true;
+    return;
+  }
+
   if (state.isHomestead) {
     const station = findNearbyHomesteadStation(state);
     if (station) {
@@ -818,13 +825,6 @@ function handleInteractKey(state: GameState, audio: GameAudioEvents): void {
       return;
     }
     triggerHugJett(state, audio);
-    return;
-  }
-
-  if (findNearbyMailbox(state)) {
-    state.dialogueQueue.push(FARM_LETTER);
-    state.dialogueCharCount = 0;
-    audio.switchClick = true;
     return;
   }
 

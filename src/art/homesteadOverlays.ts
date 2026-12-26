@@ -427,8 +427,8 @@ export function drawHomesteadModalHD(
       my + 182,
       280,
       40,
-      '🐟 喂小鱼干给 Jett (25 金币)',
-      save.coins >= 25 ? '#ffb5cc' : '#d6c39c',
+      affLv >= 5 ? '亲密度已满' : '喂小鱼干给 Jett (25 金币)',
+      affLv < 5 && save.coins >= 25 ? '#ffb5cc' : '#d6c39c',
       '#6b1c35',
       15
     );
@@ -548,8 +548,8 @@ export function drawHomesteadModalHD(
       my + 350,
       422,
       44,
-      save.boughtTotem ? '✓ 已购入，下局出发自动携带！' : '购买黄金不死图腾 (90 金币)',
-      save.boughtTotem ? '#a8eb86' : save.coins >= 90 ? '#ffe169' : '#d6c39c',
+      save.boughtTotem || state.player.hasTotem ? '✓ 已携带黄金不死图腾' : '购买黄金不死图腾 (90 金币)',
+      save.boughtTotem || state.player.hasTotem ? '#a8eb86' : save.coins >= 90 ? '#ffe169' : '#d6c39c',
       '#4a2210',
       16
     );

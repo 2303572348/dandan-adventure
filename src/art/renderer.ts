@@ -1,8 +1,11 @@
 import { drawJourney, drawVitals, plate } from './hud';
 import { drawCounterHint, drawDuoWorld } from './duo';
+import { drawLandmark } from './landmarks';
+import { drawLedge, drawTerrain } from './terrain';
+import { CHIME_ROUTES } from '../game/windChimes';
 import {
   drawBiomeBackground, drawBiomeProp, drawBiomePropShadow, drawBiomeVignette,
-  drawBiomeWeather, drawTerrainTile, drawWaterTile,
+  drawBiomeWeather, drawWaterTile,
 } from './biomeArt';
 import {
   drawBossAttackMarkers,
@@ -88,6 +91,11 @@ function drawGlint(ctx: CanvasRenderingContext2D, x: number, y: number, arm: num
   ctx.fillStyle = '#fff8df';
   ctx.fillRect(x, y, 1, 1);
 }
+
+const PAW_PADS = [
+  [-4, -1, 1.25], [-1.5, -3, 1.4], [1.5, -3, 1.4], [4, -1, 1.25],
+  [0, 1, 2], [-1.6, 2.25, 1.8], [1.6, 2.25, 1.8],
+] as const;
 
 function drawRivet(ctx: CanvasRenderingContext2D, x: number, y: number, light: string): void {
   ctx.fillStyle = '#322532';
@@ -248,6 +256,13 @@ export class GameRenderer {
     if (state.mode !== 'title' && !state.dialogueQueue.length && !state.journalOpen && !state.homesteadModal && !state.blessingChoices.length) {
       drawVitals(ctx, this.atlas, state, touchMode);
       drawCounterHint(ctx, state, touchMode);
+      const obscured = !state.isBossRush && !state.isHomestead && CHIME_ROUTES[state.level.biome].bells.some(
+        b => !state.saveData.chimes.includes(b.id) && b.x - camX > 283 && b.x - camX < 416 &&
+          b.y - camY >= -10 && b.y - camY < (this.compactMap ? 45 : 63));
+      if (obscured) {
+        ctx.save();
+        ctx.translate(0, touchMode ? 195 : 565);
+      }
       if (this.compactMap || state.isHomestead || state.isBossRush) drawJourney(ctx, this.atlas, state);
       else {
         ctx.save();
@@ -255,6 +270,7 @@ export class GameRenderer {
         this.drawMinimapHD(ctx, state, t);
         ctx.restore();
       }
+      if (obscured) ctx.restore();
       if (!state.isHomestead) this.drawComboCounterHD(ctx, state, t);
     }
     if (!this.reducedMotion) drawUltimateCutinHD(ctx, this.atlas, state);
@@ -281,6 +297,7 @@ export class GameRenderer {
   ): void {
     const { tiles } = state;
     const { widthTiles, heightTiles } = state.level;
+    drawTerrain(ctx, state.level.biome, tiles, camX, camY, this.reducedMotion ? 0 : t);
     const minTx = Math.max(0, Math.floor(camX / TILE_SIZE) - 1);
     const maxTx = Math.min(widthTiles - 1, Math.ceil((camX + WORLD_VIEW_W) / TILE_SIZE) + 1);
     const minTy = Math.max(0, Math.floor(camY / TILE_SIZE) - 1);
@@ -289,7 +306,7 @@ export class GameRenderer {
     for (let ty = minTy; ty <= maxTy; ty++) {
       for (let tx = minTx; tx <= maxTx; tx++) {
         const tile = tiles[ty][tx];
-        if (tile === TileType.Air) continue;
+        if (tile !== TileType.Water && tile !== TileType.Lava) continue;
 
         const sx = tx * TILE_SIZE - camX;
         const sy = ty * TILE_SIZE - camY;
@@ -298,66 +315,7 @@ export class GameRenderer {
         const right = tx < widthTiles - 1 ? tiles[ty][tx + 1] : TileType.Ground;
         const h = tileHash(tx, ty);
 
-        if (tile === TileType.Ground || tile === TileType.Brick) {
-          const below = getTileAt(tiles, tx, ty + 1);
-          drawTerrainTile(ctx, state.level.biome, p, tile, sx, sy, ty, h,
-            !isSolidTile(above), !isSolidTile(left), !isSolidTile(right), !isSolidTile(below), {
-              tl: isSolidTile(getTileAt(tiles, tx - 1, ty - 1)),
-              tr: isSolidTile(getTileAt(tiles, tx + 1, ty - 1)),
-              bl: isSolidTile(getTileAt(tiles, tx - 1, ty + 1)),
-              br: isSolidTile(getTileAt(tiles, tx + 1, ty + 1)),
-              topIsBrick: isSolidTile(above) ? above === TileType.Brick : undefined,
-            });
-        } else if (tile === TileType.OneWayWood) {
-          ctx.fillStyle = '#3f2010';
-          ctx.fillRect(sx, sy, TILE_SIZE, 7);
-          ctx.fillStyle = '#c88340';
-          ctx.fillRect(sx, sy + 1, TILE_SIZE, 2);
-          ctx.fillStyle = '#995a28';
-          ctx.fillRect(sx, sy + 3, TILE_SIZE, 2);
-          ctx.fillStyle = '#6c3b19';
-          ctx.fillRect(sx, sy + 5, TILE_SIZE, 1);
-          ctx.fillStyle = '#4f2914';
-          ctx.fillRect(sx + 7, sy + 1, 1, 5);
-          ctx.fillRect(sx + 15, sy + 1, 1, 5);
-          ctx.fillStyle = '#f2cc85';
-          ctx.fillRect(sx + 2, sy + 2, 1, 1);
-          ctx.fillRect(sx + 10, sy + 2, 1, 1);
-          ctx.fillRect(sx + 1, sy + 1, 5, 1);
-          ctx.fillRect(sx + 9, sy + 1, 5, 1);
-          drawRivet(ctx, sx + 4, sy + 4, '#d59a5d');
-          drawRivet(ctx, sx + 12, sy + 4, '#d59a5d');
-          if (left !== TileType.OneWayWood) {
-            ctx.fillStyle = '#693919';
-            ctx.fillRect(sx + 2, sy + 7, 3, 7);
-          }
-          if (right !== TileType.OneWayWood) {
-            ctx.fillStyle = '#693919';
-            ctx.fillRect(sx + TILE_SIZE - 5, sy + 7, 3, 7);
-          }
-        } else if (tile === TileType.OneWayMushroom) {
-          const isLeftEnd = left !== TileType.OneWayMushroom;
-          const isRightEnd = right !== TileType.OneWayMushroom;
-          ctx.fillStyle = '#2d1c45';
-          ctx.fillRect(sx + (isLeftEnd ? 1 : 0), sy, TILE_SIZE - (isLeftEnd ? 1 : 0) - (isRightEnd ? 1 : 0), 8);
-          ctx.fillStyle = '#8b68d4';
-          ctx.fillRect(sx + (isLeftEnd ? 2 : 0), sy + 1, TILE_SIZE - (isLeftEnd ? 2 : 0) - (isRightEnd ? 2 : 0), 4);
-          ctx.fillStyle = '#6141a8';
-          ctx.fillRect(sx + (isLeftEnd ? 2 : 0), sy + 5, TILE_SIZE - (isLeftEnd ? 2 : 0) - (isRightEnd ? 2 : 0), 2);
-          ctx.fillStyle = '#9bf7ff';
-          ctx.fillRect(sx + 3 + (h % 4), sy + 2, 3, 2);
-          ctx.fillRect(sx + 11, sy + 3, 2, 2);
-          ctx.fillStyle = '#dfd0f0';
-          ctx.fillRect(sx + (isLeftEnd ? 3 : 0), sy + 7, TILE_SIZE - (isLeftEnd ? 3 : 0) - (isRightEnd ? 3 : 0), 2);
-          ctx.fillStyle = '#b394e8';
-          ctx.fillRect(sx + (isLeftEnd ? 3 : 0), sy + 1, TILE_SIZE - (isLeftEnd ? 3 : 0) - (isRightEnd ? 3 : 0), 1);
-          ctx.fillStyle = '#876bab';
-          ctx.fillRect(sx + 5, sy + 7, 1, 2);
-          ctx.fillRect(sx + 10, sy + 7, 1, 2);
-          if (h % 4 === 0 && Math.sin(t * 3 + h) > 0.45) {
-            drawGlint(ctx, sx + 6, sy + 2, 1, '#9bf7ff');
-          }
-        } else if (tile === TileType.Water) {
+        if (tile === TileType.Water) {
           drawWaterTile(ctx, p, sx, sy, tx, h, t, above !== TileType.Water, isSolidTile(left), isSolidTile(right));
         } else if (tile === TileType.Lava) {
           // Bubbling incandescent molten lava!
@@ -436,24 +394,13 @@ export class GameRenderer {
         continue;
       }
 
-      const topC =
-        mp.style === 'obsidian'
-          ? '#755e70'
-          : mp.style === 'raft'
-            ? '#e0a55a'
-            : '#cf8b44';
-      const bodyC = mp.style === 'obsidian' ? '#423040' : '#945628';
-      const trimC = mp.style === 'obsidian' ? '#ff7b29' : '#ffe078';
-
-      ctx.fillStyle = '#29150c';
-      ctx.fillRect(sx, sy, mp.w, mp.h);
-      ctx.fillStyle = topC;
-      ctx.fillRect(sx + 1, sy + 1, mp.w - 2, 3);
-      ctx.fillStyle = bodyC;
-      ctx.fillRect(sx + 1, sy + 4, mp.w - 2, mp.h - 5);
-      ctx.fillStyle = trimC;
-      ctx.fillRect(sx + 3, sy + 3, 2, 2);
-      ctx.fillRect(sx + mp.w - 5, sy + 3, 2, 2);
+      drawLedge(ctx, state.level.biome, sx, sy, mp.w);
+      // Two small moving guide lights distinguish lifts from fixed scenery.
+      const phase = Math.sin(state.elapsedTime * 4) * .16;
+      for (const dx of [5, mp.w - 5]) {
+        drawPixelGlow(ctx, sx + dx, sy + 4, 7, 'aqua', .5 + phase);
+        drawGlint(ctx, sx + dx, sy + 4, 1, '#74fff7');
+      }
     }
   }
 
@@ -873,14 +820,9 @@ export class GameRenderer {
         const pulse = 0.22 + Math.sin(t * 4.5) * 0.08;
         drawPixelGlow(ctx, sx + 8, sy + 8, 14, 'honey', pulse);
       }
-      drawBakedSprite(
-        ctx,
-        chest.opened ? this.atlas.chest.open : this.atlas.chest.closed,
-        sx,
-        sy,
-        1,
-        false
-      );
+      if (!drawLandmark(ctx, chest.opened ? 'open' : 'chest', sx, sy + 16, t)) {
+        drawBakedSprite(ctx, chest.opened ? this.atlas.chest.open : this.atlas.chest.closed, sx, sy, 1, false);
+      }
       if (!chest.opened && Math.sin(t * 4.5 + chest.x) > 0.6) {
         drawGlint(ctx, sx + 8, sy + 8, 2, '#ffd77f');
       }
@@ -1197,21 +1139,16 @@ export class GameRenderer {
       const target = state.enemies.find((e) => e.id === cat.lockedEnemyId && e.alive);
       if (target) {
         const rx = Math.round(target.x + target.w * 0.5 - camX);
-        const ry = Math.round(target.y - camY - 11 + Math.sin(t * 10) * 1.5);
-        ctx.fillStyle = '#3b1e10';
-        ctx.fillRect(rx - 6, ry - 4, 12, 9);
-        ctx.fillStyle = '#8ef5ff';
-        ctx.fillRect(rx - 5, ry - 3, 3, 1);
-        ctx.fillRect(rx - 5, ry - 3, 1, 3);
-        ctx.fillRect(rx + 2, ry - 3, 3, 1);
-        ctx.fillRect(rx + 4, ry - 3, 1, 3);
-        ctx.fillRect(rx - 5, ry + 3, 3, 1);
-        ctx.fillRect(rx + 2, ry + 3, 3, 1);
-        ctx.fillStyle = '#ffe578';
-        ctx.fillRect(rx - 1, ry, 2, 2);
-        ctx.fillRect(rx - 3, ry - 2, 1, 1);
-        ctx.fillRect(rx, ry - 2, 1, 1);
-        ctx.fillRect(rx + 2, ry - 2, 1, 1);
+        const ry = Math.round(target.y - camY - (target.hp < target.maxHp ? 16 : 12) + Math.sin(t * 5));
+        drawPixelGlow(ctx, rx, ry, 10, 'aqua', .36);
+        for (const [dx, dy, r] of PAW_PADS) {
+          ctx.fillStyle = '#142442';
+          ctx.beginPath(); ctx.arc(rx + dx, ry + dy, r + .8, 0, Math.PI * 2); ctx.fill();
+        }
+        for (const [dx, dy, r] of PAW_PADS) {
+          ctx.fillStyle = dy < 0 ? '#a2fff8' : '#ffe29b';
+          ctx.beginPath(); ctx.arc(rx + dx, ry + dy, r, 0, Math.PI * 2); ctx.fill();
+        }
       }
     }
   }

@@ -1,4 +1,6 @@
 import { WORLD_VIEW_H, WORLD_VIEW_W, type BiomeId } from '../game/types';
+import { preloadLandmarks } from './landmarks';
+import { preloadTerrain } from './terrain';
 
 const landscape = new Map<BiomeId, HTMLImageElement>();
 const mist: Record<BiomeId, string> = {
@@ -10,6 +12,8 @@ export function preloadScene(biome: BiomeId): HTMLImageElement | undefined {
   if (typeof Image === 'undefined') return undefined;
   let image = landscape.get(biome);
   if (!image) {
+    preloadLandmarks(biome);
+    preloadTerrain(biome);
     image = new Image();
     image.decoding = 'async';
     image.src = `${import.meta.env.BASE_URL}art/${biome}.webp`;

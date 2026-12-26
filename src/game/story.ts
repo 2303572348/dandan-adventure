@@ -101,6 +101,12 @@ export const FARM_LETTER: DialogueLine = {
     '路上可以慢慢逛。累了就找个篝火坐一会儿，回来还有一锅蘑菇汤等着我们。',
 };
 
+export const HOME_LETTER: DialogueLine = {
+  speaker: 'letter',
+  name: '小井的便条',
+  text: '我把蘑菇汤留在炉子上了。你们出门以后，屋子里真静。我本来想写句谢谢，写着写着就写了七页。\nJett 把另外六页叼走了。就这样吧，早点回来。',
+};
+
 export const LEVEL_INTRO_DIALOGUE: Record<number, DialogueLine[]> = {
   0: [
     {
