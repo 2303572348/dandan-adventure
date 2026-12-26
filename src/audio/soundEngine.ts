@@ -551,6 +551,26 @@ export class SoundEngine {
       this.playTone(230, 0.16, 'sawtooth', 0.085, 105);
       this.playTone(150, 0.18, 'square', 0.055, 85, 0.06);
     }
+    if (events.windChime) {
+      this.playTone(1050, .65, 'sine', .085, 1040);
+      this.playTone(2106, .46, 'sine', .039, 2098, .05);
+      this.playTone(1580, .7, 'sine', .042, 1568, .12);
+    }
+    if (events.jettJump) {
+      this.playNoise(.1, 3100, .033);
+      this.playTone(490, .12, 'sine', .085, 820);
+      this.playTone(860, .17, 'triangle', .046, 1275, .056);
+    }
+    if (events.perfectDodge) {
+      this.playTone(1520, .32, 'sine', .077, 1420);
+      this.playTone(740, .41, 'triangle', .067, 718, .045);
+      this.playNoise(.15, 5200, .045);
+    }
+    if (events.teamStrike) {
+      this.playNoise(.09, 3400, .076);
+      this.playTone(390, .14, 'triangle', .08, 92);
+      this.playTone(860, .22, 'sine', .055, 640, .04);
+    }
     if (events.catMeow) {
       this.playTone(640, 0.08, 'triangle', 0.07, 960);
       this.playTone(940, 0.12, 'triangle', 0.06, 690, 0.07);

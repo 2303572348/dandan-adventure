@@ -20,6 +20,9 @@ export const DASH_DURATION = 0.15;
 export const DASH_SPEED = 355;
 export const DASH_COOLDOWN = 0.72;
 export const DASH_BUFFER_TIME = 0.10;
+export const COUNTER_WINDOW = .95;
+export const JETT_LIFT_TIME = .32;
+export const JETT_STRIKE_TIME = .21;
 
 export const ATTACK_DURATION = 0.24;
 export const ATTACK_BUFFER_TIME = 0.19;
@@ -134,6 +137,7 @@ export interface AdventureCheckpoint {
 
 export interface SaveData {
   version: number;
+  chimes: number[];
   coins: number;
   highScore: number;
   clues: ClueId[];
@@ -240,6 +244,11 @@ export interface PlayerState {
   dashCooldown: number;
   bufferedDash: { timeLeft: number; facing: Facing } | null;
   canAirDash: boolean;
+  canJettJump: boolean;
+  liftTimer: number;
+  dodgeAvailable: boolean;
+  counterTimer: number;
+  counterTargetId: number | null;
   dashAfterimages: WindAfterimage[];
   attackTimer: number;
   attackCooldown: number;
@@ -308,6 +317,13 @@ export interface CatState {
   pounceTimer: number;
   lockedEnemyId: number | null;
   pounceDealtDamage: boolean;
+  teamMove: {
+    kind: 'lift' | 'strike';
+    time: number;
+    origin: Vec2;
+    target: Vec2;
+    enemyId?: number;
+  } | null;
   hintMushroomId: number | null;
   afterimages: WindAfterimage[];
   speechText: string;
@@ -738,6 +754,7 @@ export interface LevelDefinition {
 }
 
 export interface InputSnapshot {
+  skipDialogue?: boolean;
   left: boolean;
   right: boolean;
   downHeld: boolean;
@@ -761,6 +778,10 @@ export interface InputSnapshot {
 }
 
 export interface GameAudioEvents {
+  windChime?: boolean;
+  jettJump?: boolean;
+  perfectDodge?: boolean;
+  teamStrike?: boolean;
   jump?: boolean;
   dash?: boolean;
   slash?: boolean;

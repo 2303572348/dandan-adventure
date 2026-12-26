@@ -106,72 +106,72 @@ export const LEVEL_INTRO_DIALOGUE: Record<number, DialogueLine[]> = {
     {
       speaker: 'dandan',
       name: '小蛋蛋',
-      text: '不好了 Jett！早上小井居然没来唠叨着端蘑菇汤，农场门口只剩史莱姆黏液！',
+      text: 'Jett，汤开了三次，小井还没来喊我们吃饭。门口这串黏糊糊的脚印……',
     },
     {
       speaker: 'jett',
       name: '小狸花 Jett',
-      text: '喵呜！我闻到小井的气味往东边去了！走，跟着本喵一路找齐小井的 6 件线索信物把他救回来！',
+      text: '是史莱姆！草帽上的麦秆一路掉到了东边。系好围巾，咱们去接他回家。',
     },
   ],
   1: [
     {
       speaker: 'dandan',
       name: '小蛋蛋',
-      text: '哇，好蓝的大海和灯塔！这就是小井字条里说的盛夏海滩码头！',
+      text: '听，是小井的贝壳哨！他每次来码头，都吹这个叫渔船靠岸。',
     },
     {
       speaker: 'jett',
       name: '小狸花 Jett',
-      text: '喵！小心沙滩上的大钳蟹，记得踩踩踏机关放吊桥、找海盗宝箱里的新武器哦！',
+      text: '哨声从灯塔那边传来。找找木板上的机关，先把吊桥放下。',
     },
   ],
   2: [
     {
       speaker: 'dandan',
       name: '小蛋蛋',
-      text: '萤火蘑菇林真美呀，满天都是发光的萤火虫！',
+      text: '一只、两只、三只……糟糕，跟小井待久了，我也开始数萤火虫了。',
     },
     {
       speaker: 'jett',
       name: '小狸花 Jett',
-      text: '喵呜！借助上升气流和管道可以飞上高空树冠拿星光魔杖！',
+      text: '第四只在你头顶。抓紧我，咱们顺着风去树冠上找他的提灯。',
     },
   ],
   3: [
     {
       speaker: 'dandan',
       name: '小蛋蛋',
-      text: '闪闪发光的星露晶石矿洞！前面好像传来轰隆隆的脚步声……',
+      text: '听见了吗？咚、咚、咚。小井一个人走不出这么重的脚步。',
     },
     {
       speaker: 'jett',
       name: '小狸花 Jett',
-      text: '喵！里面有一只岩石傀儡小 Boss 守着强力重锤，打败它拿新武器再去救小井！',
+      text: '有个石头大家伙。看地上的裂晶，想办法让它一拳砸上去。',
     },
   ],
   4: [
     {
       speaker: 'dandan',
       name: '小蛋蛋',
-      text: '好烫好炽热的熔岩火山口！底下全是咕嘟咕嘟冒泡的岩浆！',
+      text: '我的靴底烫得要冒烟了。Jett，你的爪子还好吗？',
     },
     {
       speaker: 'jett',
       name: '小狸花 Jett',
-      text: '喵呜！热气能把我们托起来。在空中下劈尖刺管，还能借力弹第二次。',
+      text: '我跳到你肩上就好啦。看准喷气口，热风会送咱们过去！',
     },
   ],
   5: [
     {
       speaker: 'dandan',
       name: '小蛋蛋',
-      text: '黄昏古遗迹就在眼前了！小井一定被关在石殿最深处！',
+      text: '石殿里有人在说话。隔着这么厚的墙，我都听见他在讲蘑菇汤的火候了。',
     },
     {
       speaker: 'jett',
       name: '小狸花 Jett',
-      text: '喵！集齐全部 6 件小井线索信物，到 Boss 殿堂前的古老石碑按 [F] 解除封印吧！',
+      text: '是他。还差最后一枚幸运铃铛，带上六件信物，去石碑前解开封印吧。',
     },
   ],
 };
@@ -251,7 +251,7 @@ export const CLUE_DIALOGUE: Record<ClueId, DialogueLine[]> = {
     {
       speaker: 'jett',
       name: '小狸花 Jett',
-      text: '喵呜！集齐 6/6 线索就可以去前方古老封印石碑按 [F] 提交，迎战三形态最终 Boss！',
+      text: '听，里面也响了一声。把六件信物放在石碑上试试！',
     },
   ],
 };
@@ -266,7 +266,7 @@ export function getSealMissingDialogue(currentCount: number): DialogueLine[] {
     {
       speaker: 'jett',
       name: '小狸花 Jett',
-      text: '喵！按 [Tab] 查看线索手账里还差哪一关的信物，按 [P] 随时自由选关去把剩下的信物找齐再回来吧！（线索进度都会自动保留哦！）',
+      text: '打开手账看看，还差哪一件？从暂停菜单可以去别的地方，已经找到的信物我会保管好。',
     },
   ];
 }

@@ -1,6 +1,6 @@
 import { hasBlessing } from './blessings';
 import { addBondEnergy, damageEnemy, getActiveWeapon, isBossKind, triggerPumpkinExplosion } from './combat';
-import { hasGroundAhead, moveAndCollide } from './physics';
+import { getTileAt, hasGroundAhead, isOneWayTile, isSolidTile, moveAndCollide } from './physics';
 import { evaluateAchievements, getJettAffinityLevel } from './saveSystem';
 import {
   CatIdleAction,
@@ -9,6 +9,8 @@ import {
   GameAudioEvents,
   GameState,
   JettCostume,
+  JETT_LIFT_TIME,
+  JETT_STRIKE_TIME,
   PlayerState,
   TILE_SIZE,
 } from './types';
@@ -47,6 +49,7 @@ export function createCatState(
     pounceTimer: 0,
     lockedEnemyId: null,
     pounceDealtDamage: false,
+    teamMove: null,
     hintMushroomId: null,
     afterimages: [],
     speechText: '',
@@ -71,6 +74,7 @@ export function triggerHugJett(
   cat.facing = player.facing > 0 ? -1 : 1;
   cat.idleAction = 'none';
   cat.pounceTimer = 0;
+  cat.teamMove = null;
   cat.lockedEnemyId = null;
   cat.hugTimer = 1.15;
   cat.mood = 'love';
@@ -123,6 +127,106 @@ export function triggerHugJett(
   }
 
   return true;
+}
+
+function startTeamMove(state: GameState, move: NonNullable<CatState['teamMove']>) {
+  const c = state.cat;
+  c.teamMove = move;
+  c.onGround = false;
+  c.mood = 'pounce';
+  c.idleAction = 'none';
+  c.facing = c.x > move.target.x ? -1 : 1;
+  c.pounceTimer = c.vx = c.vy = 0;
+  c.lockedEnemyId = null;
+  c.assistCooldown = Math.max(c.assistCooldown, .58);
+}
+
+/** Keep the normal landing buffer when a player presses jump just before
+ * touching a platform. Over an open gap Jett can still catch a late fall. */
+export function tryJettJump(state: GameState, audio: GameAudioEvents): boolean {
+  const { player: p, cat } = state;
+  if (!p.canJettJump || p.onGround || p.hurtTimer > .1 || p.ultimateActiveTimer > 0 ||
+    p.pipeWarpTimer > 0 || p.dashTimer > 0 || p.coyoteTimer > 0 || state.isHomestead) return false;
+  const feet = p.y + p.h;
+  if (p.vy > 0) {
+    const near = Math.min(15, p.vy * .055 + 1);
+    const row = Math.ceil(feet / TILE_SIZE);
+    const tile = getTileAt(state.tiles, Math.floor((p.x + p.w / 2) / TILE_SIZE), row);
+    if ((isSolidTile(tile) || isOneWayTile(tile)) && row * TILE_SIZE - feet <= near) return false;
+    if (state.movingPlatforms.some(mp => mp.y >= feet && mp.y - feet <= near &&
+      mp.x < p.x + p.w && mp.x + mp.w > p.x)) return false;
+  }
+  p.canJettJump = false;
+  p.jumpBufferTimer = 0;
+  p.liftTimer = .115;
+  p.vy = -282;
+  p.isDownSlash = false;
+  const x = p.x + p.w / 2;
+  startTeamMove(state, {
+    kind: 'lift', time: JETT_LIFT_TIME, origin: { x: cat.x, y: cat.y },
+    target: { x: x - cat.w / 2, y: feet - cat.h / 2 },
+  });
+  for (let i = 0; i < 14; i++) {
+    const angle = i * Math.PI / 7;
+    state.particles.push({
+      x: x + Math.cos(angle) * 6, y: feet + Math.sin(angle) * 2,
+      vx: Math.cos(angle) * 86, vy: 22 + Math.sin(angle) * 52, size: i % 3 ? 1 : 2,
+      color: i % 2 ? '#89fff0' : '#ffe899', life: .36, maxLife: .36, gravity: 104, glow: true,
+    });
+  }
+  audio.jettJump = true;
+  return true;
+}
+
+/** A perfect evade gives one attack a companion strike. An enemy can be
+ * behind the player after a dash, so prefer the actual attacker over facing. */
+export function tryTeamStrike(state: GameState): boolean {
+  const { player: p, cat } = state;
+  if (p.counterTimer <= 0 || p.ultimateActiveTimer > 0 || state.isHomestead) return false;
+  let target: EnemyState | null = null;
+  let nearest = 208;
+  for (const e of state.enemies) {
+    if (!e.alive || (isBossKind(e.kind) && !state.bossTriggered)) continue;
+    const d = Math.hypot(e.x + e.w / 2 - p.x - p.w / 2, e.y + e.h / 2 - p.y - p.h / 2);
+    if (e.id === p.counterTargetId && d < 240) { target = e; break; }
+    if (d < nearest) { target = e; nearest = d; }
+  }
+  if (!target) return false;
+  p.counterTimer = 0;
+  p.counterTargetId = null;
+  startTeamMove(state, {
+    kind: 'strike', time: JETT_STRIKE_TIME, origin: { x: cat.x, y: cat.y },
+    target: { x: target.x, y: target.y }, enemyId: target.id,
+  });
+  return true;
+}
+
+function tickTeamMove(state: GameState, dt: number, audio: GameAudioEvents) {
+  const { cat, player } = state;
+  const move = cat.teamMove!;
+  const lift = move.kind === 'lift';
+  const enemy = lift ? null : state.enemies.find(e => e.id === move.enemyId && e.alive);
+  move.time = Math.max(0, move.time - dt);
+  if (enemy) {
+    move.target.x = enemy.x + (enemy.w - cat.w) / 2;
+    move.target.y = enemy.y + (enemy.h - cat.h) / 2;
+  }
+  const t = 1 - move.time / (lift ? JETT_LIFT_TIME : JETT_STRIKE_TIME);
+  const k = lift ? Math.min(1, t * 3.7) : t;
+  const release = lift ? Math.max(0, (t - .27) / .73) : 0;
+  cat.afterimages.push({ x: cat.x, y: cat.y, facing: cat.facing, life: .112, maxLife: .112 });
+  cat.x = move.origin.x + (move.target.x - move.origin.x) * k + player.facing * release * 14;
+  cat.y = move.origin.y + (move.target.y - move.origin.y) * k - Math.sin(k * Math.PI) * (lift ? 6 : 20)
+    - Math.sin(release * Math.PI / 2) * 18;
+  if (move.time > 0) return;
+  cat.teamMove = null;
+  cat.mood = 'calm';
+  cat.vx = lift ? player.vx * .7 : -cat.facing * 78;
+  cat.vy = lift ? -30 : -153;
+  if (!enemy) return;
+  audio.teamStrike = true;
+  state.slashes.push({ x: cat.x + cat.w / 2, y: cat.y + 5, facing: cat.facing, isCatClaw: true, life: .24, maxLife: .24 });
+  damageEnemy(state, enemy, 4, cat.facing, null, audio, true, true, false, .6);
 }
 
 function findLockTarget(state: GameState): EnemyState | null {
@@ -294,8 +398,14 @@ export function updateCatCompanion(
   }
   cat.afterimages = cat.afterimages.filter((img) => img.life > 0);
 
+  if (cat.teamMove && player.ultimateActiveTimer <= 0) {
+    tickTeamMove(state, dt, audio);
+    return;
+  }
+
   // During Human-Cat Bond Ultimate: Jett fuses into Whirlwind or hovers skyward for Meteor Rain!
   if (player.ultimateActiveTimer > 0) {
+    cat.teamMove = null;
     cat.idleAction = 'none';
     cat.mood = 'pounce';
     if (player.ultimateKind === 'whirlwind') {

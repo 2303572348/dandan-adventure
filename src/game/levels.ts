@@ -237,13 +237,13 @@ function buildLevel1Farm(): LevelDefinition {
         id: 'move_dash',
         minTileX: 5,
         maxTileX: 12,
-        text: '试试移动、跳跃和冲刺。前面的邮箱里有信哦！',
+        text: '门口有信！空中再按一次跳跃，我来托住你。',
       },
       {
         id: 'combo_pogo',
         minTileX: 15,
         maxTileX: 23,
-        text: '连续攻击三次是连击，在空中下劈还可以弹起来！',
+        text: '快被撞到时冲刺，再按攻击。咱俩一起还手！',
       },
       {
         id: 'mario_pipe',

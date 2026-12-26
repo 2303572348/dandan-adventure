@@ -1,6 +1,7 @@
 import { ALL_LEVELS, getAdventureCheckpoint, getAdventureResumeIndex } from '../game/levels';
 import { BOSS_RUSH_WAVES } from '../game/bossRush';
 import { CLUE_META } from '../game/story';
+import { chimeCount } from '../game/windChimes';
 import type { GameState } from '../game/types';
 import { preloadScene } from '../art/panorama';
 import { glyph, type Glyph } from './glyphs';
@@ -42,10 +43,10 @@ function volume(id: 'music' | 'effects', label: string, value: number) {
 
 const GUIDE = [
   ['A / D', '左右移动', '方向键也可以移动。'],
-  ['空格', '跳跃', '长按跳得更高，松手就会落下。'],
+  ['空格', '跳跃与接力', '长按跳得更高。在空中再按一次，Jett 会托你一程。'],
   ['J', '攻击', '也可用鼠标左键。木剑第三击会打出剑气。'],
   ['S + J', '空中下劈', '用剑或锤击中敌人和尖刺，借力弹起。'],
-  ['Shift', '冲刺', '也可用鼠标右键。落地后恢复空中冲刺。'],
+  ['Shift', '闪避与反击', '迎着攻击冲刺。出现金光时按攻击，让 Jett 反击。'],
   ['F', '互动', '读信、拾取武器、使用设施，或抱抱 Jett。'],
   ['R', '合体奥义', '和 Jett 并肩作战，等羁绊蓄满再释放。'],
   ['Q', '切换武器', '探索高处与密室，找到第二把武器。'],
@@ -187,7 +188,7 @@ export class GameMenu {
       return `<button type="button" data-action="${arena ? 'practice' : 'level'}:${i}" class="chapter">
         <img src="./art/${level.biome}.webp" alt="" draggable="false">
         <span class="chapter-number">0${i + 1}</span>
-        ${!arena && found ? `<i class="cleared" aria-label="已找到信物">${glyph('check')}</i>` : ''}
+        ${!arena ? `<i class="chapter-bells">${found ? glyph('check') : ''}${glyph('bell')}${chimeCount(s.saveData.chimes, level.biome)}/3</i>` : ''}
         <strong>${arena ? boss.title.split(' · ').pop() : level.shortName}</strong>
         <small>${detail}</small>
       </button>`;

@@ -15,6 +15,8 @@ import {
 } from '../src/game/gameEngine';
 import { handleHomesteadButton } from '../src/game/homestead';
 import { ALL_LEVELS } from '../src/game/levels';
+import { CHIME_ROUTES } from '../src/game/windChimes';
+import { isOneWayTile, isSolidTile } from '../src/game/physics';
 import { createDefaultSaveData, loadSaveData, persistSaveData } from '../src/game/saveSystem';
 import { ALL_CLUE_IDS } from '../src/game/story';
 import { EnemyState, GameAudioEvents, InputSnapshot, PLAYER_SPEED, Projectile, TILE_SIZE, TileType, WORLD_VIEW_H, WORLD_VIEW_W } from '../src/game/types';
@@ -64,6 +66,127 @@ function makeProjectile(overrides: Partial<Projectile> = {}): Projectile {
     pierceLeft: 0, bouncesLeft: 0, hitEnemyIds: [], ...overrides,
   };
 }
+
+describe('蛋蛋与 Jett 的配合', () => {
+  it('空中接力一次，按住不会反复触发，落地重新获得', () => {
+    const state = startNewGame(0, false);
+    stepFrames(state, 22, i => emptyInput({ jumpPressed: i === 0, jumpHeld: i < 21 }));
+    const y = state.player.y;
+    const lift = stepGame(state, emptyInput({ jumpPressed: true, jumpHeld: true }), 1 / 60);
+    expect(lift.jettJump).toBe(true);
+    expect(state.cat.teamMove?.kind).toBe('lift');
+    expect(state.player.canJettJump).toBe(false);
+    const spam = stepFrames(state, 17, () => emptyInput({ jumpPressed: true, jumpHeld: true }));
+    expect(spam.jettJump).toBeUndefined();
+    expect(state.player.y).toBeLessThan(y - 30);
+    stepFrames(state, 90);
+    expect(state.player.onGround).toBe(true);
+    expect(state.player.canJettJump).toBe(true);
+    expect(state.cat.teamMove).toBeNull();
+  });
+
+  it('快落地时会记住下一跳，不误用接力', () => {
+    const state = startNewGame(0, false);
+    Object.assign(state.player, { y: 233, onGround: false, vy: 260 });
+    const events = stepFrames(state, 5, i => emptyInput({ jumpPressed: i === 0, jumpHeld: true }));
+    expect(events.jettJump).toBeUndefined();
+    expect(events.jump).toBe(true);
+    expect(state.player.canJettJump).toBe(true);
+  });
+
+  it('迎面闪避后，攻击指挥 Jett 回身打击原目标，只生效一次', () => {
+    const state = startNewGame(0, false);
+    state.cat.assistCooldown = 99;
+    const e = state.enemies[0];
+    Object.assign(e, { x: state.player.x + 15, y: 242, hp: 20, maxHp: 20, vx: 0 });
+    const dodge = stepGame(state, emptyInput({ right: true, dashPressed: true }), 1 / 60);
+    expect(dodge.perfectDodge).toBe(true);
+    expect(state.player.hp).toBe(10);
+    expect(state.player.counterTargetId).toBe(e.id);
+    expect(state.player.bondEnergy).toBe(15);
+    stepFrames(state, 16, () => emptyInput({ right: true }));
+    stepGame(state, emptyInput({ attackPressed: true }), 1 / 60);
+    expect(state.cat.teamMove).toMatchObject({ kind: 'strike', enemyId: e.id });
+    expect(state.player.counterTimer).toBe(0);
+    expect(stepFrames(state, 18).teamStrike).toBe(true);
+    expect(e.hp).toBeLessThan(20);
+    expect(stepFrames(state, 8).teamStrike).toBeUndefined();
+  });
+
+  it('躲过一排弹幕只奖励一次，反击过期后不触发', () => {
+    const state = startNewGame(0, false);
+    for (let i = 0; i < 3; i++) state.projectiles.push(makeProjectile({
+      id: 800 + i, x: state.player.x + 14, y: state.player.y + 8, fromEnemy: true,
+    }));
+    expect(stepFrames(state, 1, () => emptyInput({ dashPressed: true })).perfectDodge).toBe(true);
+    expect(state.player.bondEnergy).toBe(15);
+    stepFrames(state, 75);
+    expect(state.player.counterTimer).toBe(0);
+    stepGame(state, emptyInput({ attackPressed: true }), 1 / 60);
+    expect(state.cat.teamMove).toBeNull();
+  });
+
+  it('普通冲刺、后半段闪避及环境伤害不奖励反击', () => {
+    const state = startNewGame(0, false);
+    stepFrames(state, 1, () => emptyInput({ dashPressed: true }));
+    expect(damagePlayer(state, 1, 0, {})).toBe(false);
+    stepFrames(state, 5);
+    expect(damagePlayer(state, 1, 0, {}, 'projectile')).toBe(false);
+    expect(state.player.counterTimer).toBe(0);
+    expect(state.player.bondEnergy).toBe(0);
+  });
+
+  it('协同反击也要等稻草人露出破绽', () => {
+    const state = startBossRush();
+    const boss = state.enemies[0];
+    const hp = boss.hp;
+    Object.assign(boss, { x: state.player.x + 81, state: 'telegraph', stateTimer: 1.1, scarecrowAttack: { kind: 'charge' } });
+    Object.assign(state.player, { counterTimer: .8, counterTargetId: boss.id });
+    const output = stepFrames(state, 16, i => emptyInput({ attackPressed: i === 0 }));
+    expect(output.teamStrike).toBe(true);
+    expect(output.armorBlock).toBe(true);
+    expect(boss.hp).toBe(hp);
+  });
+
+  // Launch from real walkable terrain and run the full simulation, including
+  // hazards and enemies. Each tuple is a local jump, not a full stage clear.
+  it.each([
+    [0, 8, 16, 23], [1, 59, 16, 23], [2, 168, 13, 23],
+    [3, 23, 15, 23], [4, 92, 13, 23], [5, 180, 16, 23],
+    [6, 18, 16, 23], [7, 56, 12, 23], [8, 144, 16, 23],
+    [9, 19, 13, 23], [10, 93, 16, 23], [11, 152, 12, 23],
+    [12, 17, 13, 23], [13, 76, 12, 23], [14, 169, 16, 23],
+    [15, 17, 16, 23], [16, 54, 12, 19], [17, 111, 12, 23],
+  ])('风铃 %i 能用走跳和一次空中接力无伤收取', (id, x, floor, lift) => {
+    const s = startNewGame(Math.floor(id / 3), false);
+    const bell = CHIME_ROUTES[s.level.biome].bells[id % 3];
+    const surface = s.tiles[floor][x];
+    expect(isSolidTile(surface) || isOneWayTile(surface)).toBe(true);
+    Object.assign(s.player, { x: x * TILE_SIZE, y: floor * TILE_SIZE - s.player.h });
+    Object.assign(s.cat, { x: s.player.x - 26, y: floor * TILE_SIZE - s.cat.h });
+    let count = 0;
+    for (let i = 0; i <= 70; i++) {
+      const dx = bell.x - s.player.x - s.player.w / 2;
+      const events = stepGame(s, emptyInput({
+        right: dx > 2, left: dx < -2, jumpPressed: i === 0 || i === lift, jumpHeld: i !== lift - 1,
+      }), 1 / 60);
+      if (!count) expect(events.playerHurt).toBeUndefined();
+      if (events.windChime) count++;
+    }
+    expect(count).toBe(1);
+    expect(s.saveData.chimes).toEqual([id]);
+    expect(s.player.coins).toBeGreaterThanOrEqual(70);
+  });
+  it.each(['stage_clear', 'start_boss', 'victory'] as const)('跳过对白保留 %s 后续动作', action => {
+    const s = startNewGame(5, true);
+    s.dialoguePostAction = action;
+    stepGame(s, emptyInput({ skipDialogue: true }), 1 / 60);
+    expect(s.dialogueQueue).toHaveLength(0);
+    expect(s.dialoguePostAction).toBe('none');
+    if (action === 'start_boss') expect(s).toMatchObject({ bossTriggered: true, sealUnlocked: true });
+    else expect(s.mode).toBe(action);
+  });
+});
 
 describe('状态切换边界', () => {
   it.each(ALL_LEVELS)('在 $shortName 的第一句对白之前，蛋蛋和 Jett 已经站稳', (level) => {

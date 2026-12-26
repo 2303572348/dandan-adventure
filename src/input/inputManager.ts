@@ -7,6 +7,7 @@ export interface CanvasClick {
 }
 
 export type VirtualAction =
+  | 'skipDialogue'
   | 'left'
   | 'right'
   | 'down'
@@ -163,6 +164,7 @@ export class InputManager {
     }
 
     const snapshot: InputSnapshot = {
+      skipDialogue: vPressed('skipDialogue') || wasPressed('Escape'),
       left: isHeld('KeyA', 'ArrowLeft') || vHeld('left'),
       right: isHeld('KeyD', 'ArrowRight') || vHeld('right'),
       downHeld: isHeld('KeyS', 'ArrowDown') || vHeld('down'),

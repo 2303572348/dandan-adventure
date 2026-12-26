@@ -12,6 +12,7 @@ import { GameAudioEvents, HD_HEIGHT, HD_WIDTH, type GameState, type InputSnapsho
 import { InputManager } from './input/inputManager';
 import { TouchControlsController } from './input/touchControls';
 import { GameMenu } from './ui/menu';
+import { StoryLayer } from './ui/storyLayer';
 import { readPreferences, savePreferences } from './ui/preferences';
 import { SimulationClock } from './game/simulationClock';
 
@@ -54,6 +55,8 @@ const simulation = new SimulationClock();
 renderer.screenShakeEnabled = loadScreenShakeEnabled();
 renderer.nativeMenu = !!menuElement;
 const state = createTitleState();
+const storyElement = document.getElementById('story-layer');
+const story = storyElement ? new StoryLayer(storyElement, state, input, (confirm) => sound.uiTick(confirm)) : null;
 let currentDpr = 1;
 let menu: GameMenu | undefined;
 let dirty = true;
@@ -228,6 +231,7 @@ function frame(now: number): void {
   if (dirty) {
     dirty = false;
     touchControls?.syncWithState(state);
+    story?.sync(!!wasTouch);
     if (pauseButton) pauseButton.hidden = state.mode !== 'playing' || !!(state.dialogueQueue.length || state.blessingChoices.length || state.homesteadModal || state.journalOpen);
     if (state.mode !== 'title' || !menu) {
       ctx.save();

@@ -32,7 +32,7 @@ afterEach(() => {
 });
 
 describe('Progress storage failures', () => {
-  it.each(['', '{', 'null', '[]', '{"loadout":null}', '{"stats":{"totalKills":"many"}}'])(
+  it.each(['', '{', 'null', '[]', '{"loadout":null}', '{"stats":{"totalKills":"many"}}', '{"chimes":[0,0]}', '{"chimes":[18]}', '{"chimes":"yes"}'])(
     'reports corrupt progress for %j and preserves the original', (raw) => {
       const storage = { getItem: vi.fn(() => raw), setItem: vi.fn() };
       vi.stubGlobal('window', { localStorage: storage });
@@ -52,7 +52,7 @@ describe('Progress storage failures', () => {
     const onFailure = watchStorageFailures();
 
     expect(loadSaveData()).toMatchObject({
-      coins: 123, weaponLevels: { sword: 2, hammer: 1 }, stats: { totalKills: 12, bossRushBestTime: null },
+      coins: 123, chimes: [], weaponLevels: { sword: 2, hammer: 1 }, stats: { totalKills: 12, bossRushBestTime: null },
     });
     expect(onFailure).not.toHaveBeenCalled();
   });

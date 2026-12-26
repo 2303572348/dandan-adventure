@@ -1,6 +1,7 @@
 import { getActiveWeapon, isBossKind } from '../game/combat';
 import { hasBlessing } from '../game/blessings';
 import { getWeaponDisplayName } from '../game/saveSystem';
+import { chimeCount } from '../game/windChimes';
 import { DASH_COOLDOWN, TILE_SIZE, type GameState } from '../game/types';
 import { drawPixelText } from './pixelRenderer';
 import type { SpriteAtlas } from './sprites';
@@ -73,6 +74,11 @@ export function drawVitals(ctx: Ctx, atlas: SpriteAtlas, state: GameState, touch
   ctx.fillStyle = '#234159';
   ctx.beginPath(); ctx.arc(68, 63, 28, 0, Math.PI * 2); ctx.fill();
   ctx.drawImage(atlas.dandan.idle[0].normal, 43, 40, 60, 50);
+  if (!p.onGround && !state.isHomestead && p.canJettJump) {
+    ctx.fillStyle = mint;
+    ctx.fillRect(84, 81, 10, 7);
+    ctx.fillRect(80, 76, 4, 5); ctx.fillRect(87, 72, 4, 6); ctx.fillRect(94, 76, 4, 5);
+  }
   const n = Math.ceil(p.maxHp / 2);
   const spacing = Math.min(32, Math.floor(186 / n));
   for (let i = 0; i < n; i++) {
@@ -123,6 +129,12 @@ export function drawJourney(ctx: Ctx, atlas: SpriteAtlas, state: GameState) {
   if (clue) {
     ctx.drawImage(atlas.clues[clue].normal, x + 203, 31, 23, 23);
     drawPixelText(ctx, `${p.clues.length}/6`, x + 271, 33, gold, 16, 'right', '');
+    const bells = chimeCount(state.saveData.chimes, level.biome);
+    for (let i = 0; i < 3; i++) {
+      const bx = x + 150 + 15 * i;
+      ctx.fillStyle = i < bells ? '#ffdb66' : '#647d8d';
+      ctx.fillRect(bx - 3, 39, 7, 8); ctx.fillRect(bx - 5, 45, 11, 3); ctx.fillRect(bx - 1, 49, 3, 2);
+    }
   } else if (state.isHomestead) {
     drawPixelText(ctx, `Jett  Lv.${state.cat.affinityLevel}`, x + 271, 33, mint, 16, 'right', '');
   }

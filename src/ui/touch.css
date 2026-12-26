@@ -37,8 +37,8 @@
   align-items: center;
   justify-content: center;
   padding: 4px 8px;
-  background: rgba(52, 28, 15, 0.72);
-  border: 2px solid rgba(239, 199, 126, 0.72);
+  background: #0a1c30ce;
+  border: 1px solid #ffe1a46b;
   border-radius: 20px;
   backdrop-filter: blur(4px);
 }
@@ -59,15 +59,15 @@ body.mobile-portrait .mob-pill {
 
 body.mobile-portrait .touch-cluster-left {
   left: 10px;
-  bottom: calc(var(--safe-bottom) + 18px);
-  transform: scale(0.84);
+  bottom: max(7dvh, calc(var(--safe-bottom) + 16px));
+  transform: scale(0.89);
   transform-origin: bottom left;
 }
 
 body.mobile-portrait .touch-cluster-right {
   right: 10px;
-  bottom: calc(var(--safe-bottom) + 18px);
-  transform: scale(0.84);
+  bottom: max(7dvh, calc(var(--safe-bottom) + 16px));
+  transform: scale(0.89);
   transform-origin: bottom right;
 }
 
@@ -84,12 +84,12 @@ body.mobile-portrait .touch-cluster-right {
 .mob-pill {
   touch-action: none;
   cursor: pointer;
-  border: 1.5px solid #3f1f0e;
-  background: linear-gradient(180deg, rgba(246, 228, 188, 0.92), rgba(223, 189, 126, 0.92));
-  color: #472515;
+  border: 1px solid #b7cfdf54;
+  background: #213f59b5;
+  color: #fff3d8;
   font-weight: 800;
   font-size: 12px;
-  padding: 4px 9px;
+  padding: 5px 9px;
   border-radius: 14px;
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.35);
   white-space: nowrap;
@@ -118,9 +118,9 @@ body.mobile-portrait .touch-cluster-right {
   transform: translateX(-50%);
   z-index: 40;
   padding: 5px 14px;
-  background: rgba(48, 26, 14, 0.85);
-  color: #ffe89c;
-  border: 1.5px solid #e6b863;
+  background: #0c233cd6;
+  color: #ffebae;
+  border: 1px solid #e6b86380;
   border-radius: 16px;
   font-size: 12px;
   font-weight: 700;
@@ -170,8 +170,8 @@ body.mobile-portrait #rotate-hint {
   gap: 12px;
   padding: 6px;
   border-radius: 36px;
-  background: rgba(40, 22, 12, 0.32);
-  border: 1.5px solid rgba(242, 206, 138, 0.32);
+  background: #091a2e65;
+  border: 1px solid #c2deea4f;
   touch-action: none;
 }
 
@@ -197,16 +197,15 @@ body.mobile-portrait #rotate-hint {
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  border: 2.5px solid rgba(64, 32, 16, 0.85);
+  border: 1.5px solid #ffedb5cc;
   color: #fffaf0;
   font-weight: 900;
-  text-shadow: 0 1px 2px rgba(35, 16, 8, 0.9);
+  text-shadow: 0 1px 2px #061622;
   box-shadow:
-    inset 0 2px 0 rgba(255, 250, 230, 0.45),
-    0 5px 14px rgba(0, 0, 0, 0.42);
+    inset 0 0 0 3px #10273655, inset 0 -4px 2px #0816274d, 0 3px 9px #0005;
   touch-action: none;
   cursor: pointer;
-  opacity: 0.78;
+  opacity: .87;
   transition: transform 0.06s ease, opacity 0.08s ease;
 }
 
@@ -226,7 +225,7 @@ body.mobile-portrait #rotate-hint {
   width: 64px;
   height: 64px;
   font-size: 24px;
-  background: radial-gradient(circle at 35% 30%, #e8be76, #a86c2f);
+  background: linear-gradient(#31526bde,#0d233df2);
 }
 
 .tbtn-down {
@@ -234,7 +233,7 @@ body.mobile-portrait #rotate-hint {
   height: 44px;
   border-radius: 22px;
   font-size: 13px;
-  background: radial-gradient(circle at 35% 30%, #86d96a, #3e8a2e);
+  background: #102b41e3;
 }
 
 .tbtn-pogo {
@@ -242,7 +241,7 @@ body.mobile-portrait #rotate-hint {
   height: 44px;
   border-radius: 22px;
   font-size: 13px;
-  background: radial-gradient(circle at 35% 30%, #7ce8ff, #2c7ba8);
+  background: #102b41e3;
 }
 
 /* Right Action Diamond Ergonomic Positions */
@@ -253,7 +252,8 @@ body.mobile-portrait #rotate-hint {
   width: 74px;
   height: 74px;
   font-size: 20px;
-  background: radial-gradient(circle at 35% 30%, #ffd24d, #d46519);
+  background: linear-gradient(#fff1a3, #ffbb51);
+  color:#39230d; text-shadow:none;
 }
 
 #btn-touch-jump {
@@ -263,7 +263,7 @@ body.mobile-portrait #rotate-hint {
   width: 68px;
   height: 68px;
   font-size: 19px;
-  background: radial-gradient(circle at 35% 30%, #88e66c, #3b8c2a);
+  background: linear-gradient(#23888f,#124255);
 }
 
 #btn-touch-dash {
@@ -273,7 +273,7 @@ body.mobile-portrait #rotate-hint {
   width: 58px;
   height: 58px;
   font-size: 15px;
-  background: radial-gradient(circle at 35% 30%, #85f0ff, #267da8);
+  background: linear-gradient(#39678b,#172f4b);
 }
 
 #btn-touch-interact {
@@ -283,7 +283,7 @@ body.mobile-portrait #rotate-hint {
   width: 58px;
   height: 58px;
   font-size: 14px;
-  background: radial-gradient(circle at 35% 30%, #ffa3c8, #c43f70);
+  background: linear-gradient(#864c65,#43223c);
 }
 
 #btn-touch-ult {
@@ -293,7 +293,7 @@ body.mobile-portrait #rotate-hint {
   width: 58px;
   height: 58px;
   font-size: 14px;
-  background: radial-gradient(circle at 35% 30%, #9b82c9, #543d82);
+  background: linear-gradient(#654783,#312247);
   opacity: 0.62;
 }
 
@@ -340,4 +340,22 @@ body.mobile-portrait #rotate-hint {
     height: 36px;
     font-size: 11px;
   }
+}
+@media (max-width: 365px) and (orientation: portrait) {
+  body.mobile-portrait .touch-cluster-left,body.mobile-portrait .touch-cluster-right { transform:scale(.76); }
+}
+@media (max-width: 710px) and (orientation: landscape) {
+  #mobile-quickbar { gap: 2px; padding: 3px; bottom: calc(4px + var(--safe-bottom)); }
+  .mob-pill { font-size: 10px; padding: 6px 5px; }
+  .touch-cluster-left { transform-origin: bottom left; transform: scale(.84); }
+  .touch-cluster-right { transform-origin: bottom right; transform: scale(.74); }
+}
+@media (orientation: portrait) {
+  body.mobile-portrait:not(.on-menu) .stage-shell {
+    background: radial-gradient(ellipse at 50% 78%,#16384d70,#081521d6),linear-gradient(#214a59,#081624 74%);
+  }
+  body.mobile-portrait .game-viewport { box-shadow: 0 1px 0 #ffdc9191, 0 -1px 0 #ffdc9177, 0 12px 46px #020e22cc; }
+  body.mobile-portrait #mobile-quickbar { margin-bottom: 16px; padding: 4px 6px; gap: 5px; }
+  body.mobile-portrait .mob-pill { font-size: clamp(10px,2.9vw,15px); padding: 7px 1.8vw; }
+  body.mobile-portrait #rotate-hint { margin-top:16px; }
 }

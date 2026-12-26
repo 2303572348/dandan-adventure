@@ -96,8 +96,8 @@ export class TouchControlsController {
       return;
     }
     const isCoarse = window.matchMedia('(pointer: coarse)').matches;
-    const isNarrow = window.innerWidth <= 960;
-    this.setEnabled(Boolean(isCoarse || isNarrow));
+    const smallTouchScreen = window.innerWidth <= 960 && typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0;
+    this.setEnabled(Boolean(isCoarse || smallTouchScreen));
   }
 
   public isEnabled(): boolean {
@@ -295,12 +295,14 @@ export class TouchControlsController {
 
     const showQuickbar =
       this.enabled &&
+      !state.journalOpen &&
       (state.mode === 'playing' || state.mode === 'paused') &&
       state.homesteadModal === null &&
       state.blessingChoices.length === 0 &&
       state.dialogueQueue.length === 0;
 
     this.overlay?.classList.toggle('active', showGamepad);
+    if (this.rotateHint) this.rotateHint.hidden = !showGamepad;
     this.utilityBar?.classList.toggle('settings-visible', this.enabled && (state.mode === 'title' || state.mode === 'paused'));
     this.utilityBar?.classList.toggle('active', showQuickbar);
 

@@ -1,6 +1,6 @@
 import { applyBlessingChoice, hasBlessing } from './blessings';
 import { BOSS_RUSH_WAVES, buildBossRushLevel, spawnBossRushWave, updateBossRush } from './bossRush';
-import { createCatState, triggerHugJett, updateCatCompanion } from './catCompanion';
+import { createCatState, triggerHugJett, updateCatCompanion, tryJettJump, tryTeamStrike } from './catCompanion';
 import {
   damagePlayer,
   isBossKind,
@@ -41,6 +41,7 @@ import {
   updateMushrooms,
 } from './mushroomSystem';
 import { isSolidTile, moveAndCollide, rectsOverlap } from './physics';
+import { updateWindChimes } from './windChimes';
 import {
   createPracticeSave,
   evaluateAchievements,
@@ -162,6 +163,11 @@ function createPlayerAtSpawn(
     dashCooldown: 0,
     bufferedDash: null,
     canAirDash: true,
+    canJettJump: true,
+    liftTimer: 0,
+    dodgeAvailable: false,
+    counterTimer: 0,
+    counterTargetId: null,
     dashAfterimages: [],
     attackTimer: 0,
     attackCooldown: 0,
@@ -605,6 +611,7 @@ export function respawnAtCheckpoint(state: GameState): void {
     hp: player.maxHp, invulnTimer: 1.6, hurtTimer: 0, lastSafeX: cpX, lastSafeY: cpY,
     attackTimer: 0, attackCooldown: 0, meleeComboWindow: 0, meleeComboStep: 1, isDownSlash: false,
     hugTimer: 0, eatTimer: 0, idleTime: 0, dashTimer: 0, dashCooldown: 0,
+    canJettJump: true, liftTimer: 0, dodgeAvailable: false, counterTimer: 0, counterTargetId: null,
     pipeWarpTimer: 0, pipeWarpPhase: 'none', pipeWarpTarget: null, pipeWarpOrigin: null,
   } satisfies Partial<PlayerState>);
   clearActionBuffers(player);
@@ -612,7 +619,7 @@ export function respawnAtCheckpoint(state: GameState): void {
   Object.assign(cat, {
     x: Math.max(4, cpX - 24), y: cpY, vx: 0, vy: 0, onGround: false,
     mood: 'calm', moodTimer: 0, idleAction: 'none', hugTimer: 0,
-    pounceTimer: 0, lockedEnemyId: null,
+    pounceTimer: 0, lockedEnemyId: null, teamMove: null,
   } satisfies Partial<GameState['cat']>);
   cat.afterimages.length = 0;
 
@@ -938,6 +945,9 @@ function updatePlayer(
   if (player.invulnTimer > 0) player.invulnTimer = Math.max(0, player.invulnTimer - dt);
   if (player.hurtTimer > 0) player.hurtTimer = Math.max(0, player.hurtTimer - dt);
   if (player.dashCooldown > 0) player.dashCooldown = Math.max(0, player.dashCooldown - dt);
+  player.liftTimer = Math.max(0, player.liftTimer - dt);
+  player.counterTimer = Math.max(0, player.counterTimer - dt);
+  if (player.counterTimer === 0) player.counterTargetId = null;
   if (player.attackTimer > 0) player.attackTimer = Math.max(0, player.attackTimer - dt);
   if (player.attackCooldown > 0) player.attackCooldown = Math.max(0, player.attackCooldown - dt);
   if (player.hugBondCooldown > 0) player.hugBondCooldown = Math.max(0, player.hugBondCooldown - dt);
@@ -1003,6 +1013,7 @@ function updatePlayer(
     (player.onGround || player.canAirDash)
   ) {
     player.dashTimer = DASH_DURATION;
+    player.dodgeAvailable = true;
     player.dashCooldown = dashCdBase;
     player.attackSwingId += 1;
     if (!player.onGround) player.canAirDash = false;
@@ -1133,9 +1144,11 @@ function updatePlayer(
           gravity: 60,
         });
       }
+    } else if (player.jumpBufferTimer > 0 && !player.onGround && !state.isHomestead) {
+      tryJettJump(state, audio);
     }
 
-    if (!input.jumpHeld && player.vy < -105 && !player.isDownSlash) {
+    if (!input.jumpHeld && player.vy < -105 && !player.isDownSlash && player.liftTimer <= 0) {
       player.vy *= 0.62;
     }
   }
@@ -1143,6 +1156,7 @@ function updatePlayer(
   if (player.bufferedAttack && !isWhirlwind && !state.isHomestead) {
     if (triggerPlayerAttack(player, state, player.bufferedAttack.downHeld, audio)) {
       player.bufferedAttack = null;
+      if (player.counterTimer > 0) tryTeamStrike(state);
     }
   }
   if (input.eatPressed) {
@@ -1187,6 +1201,10 @@ function updatePlayer(
     }
   }
 
+  if (player.onGround) {
+    player.canJettJump = true;
+    player.liftTimer = 0;
+  }
   if (moveRes.inWater || moveRes.inLava || player.y > level.heightTiles * TILE_SIZE + 20) {
     const isLava = moveRes.inLava;
     for (let i = 0; i < 12; i++) {
@@ -1408,9 +1426,15 @@ function stepDialogue(
   if (state.dialogueQueue.length === 0) return false;
 
   const current = state.dialogueQueue[0];
+  if (input.skipDialogue) {
+    // Always complete the original post-action, including the seal and reunion.
+    state.dialogueQueue.length = 1;
+    state.dialogueCharCount = current.text.length;
+  }
   state.dialogueCharCount = Math.min(current.text.length, state.dialogueCharCount + dt * 42);
 
   const advance =
+    input.skipDialogue ||
     input.confirmPressed ||
     input.jumpPressed ||
     input.attackPressed ||
@@ -1753,6 +1777,7 @@ export function stepGame(
   }
   updateChestsAndTotems(state, dt, audio);
   updateWeaponPedestals(state, dt, audio);
+  updateWindChimes(state, audio);
   updateClues(state, dt, audio);
   updateBossRush(state, dt, audio);
   updateEffects(state, dt);

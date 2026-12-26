@@ -1,4 +1,5 @@
 import { drawJourney, drawVitals, plate } from './hud';
+import { drawCounterHint, drawDuoWorld } from './duo';
 import {
   drawBiomeBackground, drawBiomeProp, drawBiomePropShadow, drawBiomeVignette,
   drawBiomeWeather, drawTerrainTile, drawWaterTile,
@@ -42,14 +43,11 @@ import { getActiveWeapon, isBossKind } from '../game/combat';
 import { findNearbyHomesteadStation } from '../game/homestead';
 import { ALL_LEVELS } from '../game/levels';
 import { canRescueXiaoJing, findNearbyMailbox, isStageClueLocked } from '../game/mechanics';
-import { MUSHROOM_INFO } from '../game/mushroomSystem';
 import { getTileAt, isOneWayTile, isSolidTile } from '../game/physics';
-import { ALL_CLUE_IDS, CLUE_META, WEAPON_CATALOG } from '../game/story';
+import { ALL_CLUE_IDS, WEAPON_CATALOG } from '../game/story';
 import {
   ATTACK_DURATION,
   COMBO_COUNTER_DECAY,
-  DialogueLine,
-  DialogueSpeaker,
   EnemyState,
   GameState,
   HD_HEIGHT,
@@ -208,6 +206,7 @@ export class GameRenderer {
     this.drawXiaoJing(ctx, state, camX, camY, t);
 
     this.drawFootfall(ctx, state, camX, camY);
+    drawDuoWorld(ctx, state, camX, camY, this.reducedMotion);
     this.drawCatJett(ctx, state, camX, camY, t);
     this.drawDandan(ctx, state, camX, camY);
     this.drawEnemies(ctx, state, camX, camY, t);
@@ -248,6 +247,7 @@ export class GameRenderer {
 
     if (state.mode !== 'title' && !state.dialogueQueue.length && !state.journalOpen && !state.homesteadModal && !state.blessingChoices.length) {
       drawVitals(ctx, this.atlas, state, touchMode);
+      drawCounterHint(ctx, state, touchMode);
       if (this.compactMap || state.isHomestead || state.isBossRush) drawJourney(ctx, this.atlas, state);
       else {
         ctx.save();
@@ -259,12 +259,6 @@ export class GameRenderer {
     }
     if (!this.reducedMotion) drawUltimateCutinHD(ctx, this.atlas, state);
     drawBossIntroLetterboxHD(ctx, state);
-    if (state.dialogueQueue.length > 0 && state.mode === 'playing') {
-      this.drawDialogueBoxHD(ctx, state, t, touchMode);
-    }
-    if (state.journalOpen && state.mode === 'playing') {
-      this.drawJournalOverlayHD(ctx, state);
-    }
     if (state.blessingChoices.length > 0 && state.mode === 'playing') {
       drawBlessingDraftModalHD(ctx, state, this.interactiveButtons);
     }
@@ -1132,7 +1126,7 @@ export class GameRenderer {
     let spr = this.atlas.cat.idle[Math.floor(cat.animTime * 2.5) % 2];
     if (cat.hugTimer > 0) {
       spr = this.atlas.cat.loaf[Math.floor(cat.animTime * 4) % 2];
-    } else if (cat.pounceTimer > 0) {
+    } else if (cat.pounceTimer > 0 || cat.teamMove) {
       spr = this.atlas.cat.pounce;
     } else if (cat.mood === 'scared') {
       spr = this.atlas.cat.scared;
@@ -1721,8 +1715,8 @@ export class GameRenderer {
         drawEnvelope(ctx, point.x - 13, Math.round(point.y - 29 + Math.sin(t * 4) * 4), 2);
         if (near) {
           const x = Math.max(102, Math.min(HD_WIDTH - 102, point.x));
-          drawStardewPanel(ctx, x - 93, point.y - 68, 186, 33, '#fff4d8');
-          drawPixelText(ctx, touchMode ? '按「互动」读信' : '按 F 读信', x, point.y - 60, UI_COLORS.inkDark, 16, 'center', '');
+          plate(ctx, x - 93, point.y - 71, 186, 38);
+          drawPixelText(ctx, touchMode ? '互动 · 读信' : 'F　读信', x, point.y - 63, '#ffdf7c', 17, 'center', '');
         }
       }
     }
@@ -1763,15 +1757,15 @@ export class GameRenderer {
     // 1. Jett's Subtle Diegetic Coaching Speech Balloon (Level 1!)
     if (state.cat.speechText && state.mode === 'playing' && !state.bossTriggered &&
       state.dialogueQueue.length === 0 && !findNearbyMailbox(state)) {
-      const pos = this.toScreen(state.cat.x + state.cat.w * 0.5, state.cat.y - 10, camX, camY);
-      const rows = wrapChineseText(`Jett: ${state.cat.speechText}`, 26);
-      const boxW = Math.max(190, Math.max(...rows.map((row) => row.length)) * 14 + 28);
-      const boxH = 24 + 19 * rows.length;
-      const bx = Math.max(18, Math.min(HD_WIDTH - boxW - 18, Math.round(pos.x - boxW / 2)));
-      const by = Math.max(132, Math.round(pos.y - boxH - 12));
-      drawStardewPanel(ctx, bx, by, boxW, boxH, '#fff7de');
+      const rows = wrapChineseText(state.cat.speechText, 26);
+      const boxW = Math.max(280, Math.max(...rows.map((row) => row.length)) * 19 + 99);
+      const boxH = 22 + 25 * rows.length;
+      const bx = (HD_WIDTH - boxW) / 2;
+      const by = touchMode ? 178 : 623 - (rows.length - 1) * 25;
+      plate(ctx, bx, by, boxW, boxH, '#e6ca8a99');
+      ctx.drawImage(this.atlas.cat.idle[0].normal, bx + 10, by + (boxH - 34) / 2, 52, 34);
       rows.forEach((row, i) =>
-        drawPixelText(ctx, row, bx + boxW / 2, by + 11 + i * 19, UI_COLORS.inkDark, 14, 'center', '')
+        drawPixelText(ctx, row, bx + 72, by + 11 + i * 25, '#fff2cf', 19, 'left', '', boxW - 85)
       );
     }
 
@@ -2213,198 +2207,6 @@ export class GameRenderer {
     ctx.fillRect(vx, vy, 1, vh);
     ctx.fillRect(vx + vw - 1, vy, 1, vh);
     ctx.restore();
-  }
-
-  private drawSpeakerPortraitHD(
-    ctx: CanvasRenderingContext2D,
-    speaker: DialogueSpeaker,
-    x: number,
-    y: number
-  ): void {
-    const fill = speaker === 'boss' || speaker === 'golem' ? '#ce9b8d'
-      : speaker === 'xiaojing' ? '#b6cbb2' : '#e8cf9d';
-    drawStardewPanel(ctx, x, y, 108, 108);
-    drawItemWell(ctx, x + 7, y + 7, 94, 94, fill);
-    ctx.fillStyle = 'rgba(255, 245, 218, 0.23)';
-    ctx.fillRect(x + 13, y + 14, 82, 1);
-    ctx.fillStyle = 'rgba(95, 57, 47, 0.15)';
-    ctx.fillRect(x + 20, y + 83, 68, 7);
-    ctx.fillRect(x + 26, y + 81, 56, 11);
-    ctx.imageSmoothingEnabled = false;
-
-    if (speaker === 'dandan') {
-      ctx.drawImage(this.atlas.dandan.idle[0].normal, x + 10, y + 16, 90, 74);
-    } else if (speaker === 'jett') {
-      ctx.drawImage(this.atlas.cat.idle[0].normal, x + 8, y + 24, 92, 60);
-    } else if (speaker === 'xiaojing') {
-      ctx.drawImage(this.atlas.xiaoJing.wave.normal, x + 14, y + 12, 80, 80);
-    } else if (speaker === 'boss') {
-      ctx.drawImage(this.atlas.enemies.boss1.idle.normal, x + 8, y + 20, 92, 64);
-    } else if (speaker === 'golem') {
-      ctx.drawImage(this.atlas.enemies.rock_golem.normal, x + 12, y + 14, 84, 78);
-    } else if (speaker === 'pedestal') {
-      ctx.fillStyle = '#7d6b63';
-      ctx.fillRect(x + 26, y + 18, 56, 72);
-      ctx.fillStyle = '#ffe56b';
-      for (let i = 0; i < 6; i++) {
-        ctx.fillRect(x + 34 + (i % 3) * 14, y + 32 + Math.floor(i / 3) * 20, 8, 14);
-      }
-    } else {
-      ctx.drawImage(this.atlas.mushrooms.golden.normal, x + 22, y + 22, 64, 64);
-    }
-    drawGlint(ctx, x + 10, y + 10, 3, '#e6b970');
-    drawGlint(ctx, x + 97, y + 97, 3, '#e6b970');
-  }
-
-  private drawDialogueBoxHD(ctx: CanvasRenderingContext2D, state: GameState, t: number, touchMode: boolean): void {
-    const line = state.dialogueQueue[0];
-    if (!line) return;
-    if (line.speaker === 'letter') {
-      this.drawLetterHD(ctx, line, state.dialogueCharCount, touchMode);
-      return;
-    }
-
-    const bx = 96;
-    const by = HD_HEIGHT - 164;
-    const bw = HD_WIDTH - 192;
-    const bh = 148;
-    drawStardewPanel(ctx, bx, by, bw, bh);
-
-    this.drawSpeakerPortraitHD(ctx, line.speaker, bx + 20, by + 20);
-    drawPixelText(ctx, line.name, bx + 148, by + 18, '#8c3416', 21, 'left', '');
-
-    const visible = line.text.slice(0, Math.floor(state.dialogueCharCount));
-    const wrapped = wrapChineseText(visible, 42);
-    wrapped.slice(0, 3).forEach((row, idx) => {
-      drawPixelText(ctx, row, bx + 148, by + 50 + idx * 27, UI_COLORS.inkDark, 19, 'left', '');
-    });
-
-    if (Math.sin(t * 7) > -0.2) {
-      drawPixelText(ctx, touchMode ? '▼ 轻触继续' : '▼ 空格或点击继续', bx + bw - 26, by + bh - 28, UI_COLORS.inkWarm, 14, 'right', '');
-    }
-  }
-
-  private drawLetterHD(
-    ctx: CanvasRenderingContext2D,
-    line: DialogueLine,
-    visibleChars: number,
-    touchMode: boolean
-  ): void {
-    const x = 296;
-    const y = 148;
-    const w = 688;
-    const h = 410;
-    const finished = visibleChars >= line.text.length - 1;
-    ctx.fillStyle = 'rgba(38, 29, 40, 0.34)';
-    ctx.fillRect(0, 0, HD_WIDTH, HD_HEIGHT);
-    drawStardewPanel(ctx, x, y, w, h, '#fff4d8');
-    drawEnvelope(ctx, x + 43, y + 35, 4);
-    drawPixelText(ctx, line.name, x + 122, y + 34, '#7b3628', 30, 'left', '');
-    ctx.fillStyle = '#e3c38c';
-    ctx.fillRect(x + 40, y + 95, w - 80, 2);
-
-    let rowY = y + 124;
-    for (const paragraph of line.text.slice(0, Math.floor(visibleChars)).split('\n')) {
-      for (const row of wrapChineseText(paragraph, 25)) {
-        drawPixelText(ctx, row, x + 44, rowY, UI_COLORS.inkDark, 23, 'left', '');
-        rowY += 34;
-      }
-      rowY += 12;
-    }
-    if (finished) {
-      drawPixelText(ctx, '小井留', x + w - 44, y + 320, '#884235', 21, 'right', '');
-    }
-    const action = finished ? '收好信' : '显示全文';
-    const input = touchMode ? '轻触' : '空格或点击';
-    drawPixelText(ctx, `${input} · ${action}`, x + 44, y + h - 48, '#77543c', 17, 'left', '');
-  }
-
-  private drawJournalOverlayHD(ctx: CanvasRenderingContext2D, state: GameState): void {
-    ctx.fillStyle = 'rgba(20, 12, 8, 0.58)';
-    ctx.fillRect(0, 0, HD_WIDTH, HD_HEIGHT);
-
-    const jx = 92;
-    const jy = 52;
-    const jw = 1096;
-    const jh = 616;
-    drawStardewPanel(ctx, jx, jy, jw, jh, '#f8e9c6');
-
-    ctx.fillStyle = '#c49b5e';
-    ctx.fillRect(jx + jw / 2 - 2, jy + 22, 4, jh - 44);
-
-    // Left Page: 6 Clues of Xiao Jing
-    drawPixelText(
-      ctx,
-      `★ 小井的 6 件线索手账 (${state.player.clues.length}/${ALL_CLUE_IDS.length})`,
-      jx + jw / 4,
-      jy + 22,
-      '#7a2f15',
-      21,
-      'center',
-      ''
-    );
-
-    ALL_CLUE_IDS.forEach((cid, idx) => {
-      const cy = jy + 62 + idx * 84;
-      const found = state.player.clues.includes(cid);
-      const meta = CLUE_META[cid];
-
-      ctx.fillStyle = found ? '#ebd29d' : '#e0caa0';
-      ctx.fillRect(jx + 24, cy, 496, 76);
-      ctx.fillStyle = '#b58d52';
-      ctx.fillRect(jx + 24, cy + 74, 496, 2);
-
-      if (found) {
-        ctx.drawImage(this.atlas.clues[cid].normal, jx + 34, cy + 12, 34, 30);
-        drawPixelText(ctx, `${meta.name}  [✓ 已找到]`, jx + 78, cy + 8, '#2d6e1d', 16, 'left', '');
-        const lines = wrapChineseText(meta.noteText, 30);
-        lines.slice(0, 2).forEach((ln, li) => {
-          drawPixelText(ctx, ln, jx + 78, cy + 31 + li * 20, UI_COLORS.inkDark, 13, 'left', '');
-        });
-      } else {
-        drawPixelText(ctx, `??? 未发现线索 #${idx + 1}`, jx + 38, cy + 14, '#8c6642', 16, 'left', '');
-        drawPixelText(ctx, `出没地点：${meta.location}`, jx + 38, cy + 42, UI_COLORS.inkWarm, 14, 'left', '');
-      }
-    });
-
-    // Right Page: 6 Weapons + 3 Mushrooms + Totem & Mechanics Guide
-    const rx = jx + jw / 2 + 28;
-    drawPixelText(ctx, '✦ 六大神器与冒险图鉴 ✦', rx + 245, jy + 22, '#7a2f15', 21, 'center', '');
-
-    const allWeapons = ['sword', 'slingshot', 'boomerang', 'wand', 'hammer', 'pumpkin'] as const;
-    allWeapons.forEach((wk, idx) => {
-      const wy = jy + 64 + idx * 42;
-      const unlocked = state.player.unlockedWeapons.includes(wk);
-      const info = WEAPON_CATALOG[wk];
-      ctx.drawImage(this.atlas.weapons[wk].normal, rx, wy + 2, 30, 30);
-      drawPixelText(
-        ctx,
-        `${info.name} [${info.tag}]${unlocked ? ' ✓' : ''}`,
-        rx + 40,
-        wy,
-        unlocked ? '#8c3114' : '#7d634a',
-        15,
-        'left',
-        ''
-      );
-      drawPixelText(ctx, info.desc, rx + 40, wy + 20, UI_COLORS.inkWarm, 12, 'left', '');
-    });
-
-    // Mushrooms
-    const mushOrder: Array<'red' | 'glow' | 'golden'> = ['red', 'glow', 'golden'];
-    mushOrder.forEach((mk, idx) => {
-      const my = jy + 328 + idx * 40;
-      ctx.drawImage(this.atlas.mushrooms[mk].normal, rx, my, 30, 30);
-      drawPixelText(ctx, MUSHROOM_INFO[mk].name, rx + 40, my, UI_COLORS.inkDark, 15, 'left', '');
-      drawPixelText(ctx, MUSHROOM_INFO[mk].effectDesc, rx + 40, my + 19, UI_COLORS.inkWarm, 12, 'left', '');
-    });
-
-    // Totem & Controls
-    ctx.drawImage(this.atlas.totem.normal, rx, jy + 458, 34, 34);
-    drawPixelText(ctx, '黄金不死图腾：阵亡时原地满状态复活并震飞怪物！', rx + 42, jy + 465, '#9c5712', 14, 'left', '');
-    drawPixelText(ctx, '• 战斗技巧：三连击(J)、空中下劈弹跳(S+J)、疾风冲刺(Shift)', rx, jy + 506, UI_COLORS.inkDark, 13, 'left', '');
-    drawPixelText(ctx, '• 趣味探索：按 [S] 钻入绿管道进秘室；按 [F] 换武器或拥抱 Jett', rx, jy + 532, UI_COLORS.inkDark, 13, 'left', '');
-    drawPixelText(ctx, '按 [Tab] 或 [Esc] 关闭手账', jx + jw / 2, jy + jh - 32, '#7a3818', 15, 'center', '');
   }
 
   private drawVictoryReturnButton(ctx: CanvasRenderingContext2D, y: number, touchMode: boolean): void {

@@ -698,7 +698,7 @@ function updateRockGolem(
   const { player } = state;
   const feet = player.y + player.h;
   if (Math.abs(player.x + player.w / 2 - landingX) <= 32 && feet >= landingY - 22 && player.y < landingY) {
-    damagePlayer(state, 3, landingX, audio);
+    damagePlayer(state, 3, landingX, audio, 'projectile');
   }
   for (const target of attack.drops) {
     state.projectiles.push({
@@ -1220,7 +1220,7 @@ function resolveSlimeImpact(state: GameState, boss: EnemyState, audio: GameAudio
 
   if (Math.abs(player.x + player.w / 2 - centerX) <= SLIME_IMPACT_RADIUS &&
       player.y + player.h > floorY - SLIME_IMPACT_RADIUS && player.y < floorY) {
-    damagePlayer(state, crowned ? 3 : 2, centerX, audio);
+    damagePlayer(state, crowned ? 3 : 2, centerX, audio, 'projectile');
   }
   for (const direction of [-1, 1]) {
     spawnSlimeProjectile(state, {

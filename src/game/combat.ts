@@ -17,6 +17,8 @@ import {
   ATTACK_DURATION,
   COMBO_COUNTER_DECAY,
   COMBO_RESET_WINDOW,
+  COUNTER_WINDOW,
+  DASH_DURATION,
   EnemyKind,
   EnemyState,
   GameAudioEvents,
@@ -1151,9 +1153,33 @@ export function damagePlayer(
   state: GameState,
   damage: number,
   sourceX: number,
-  audio: GameAudioEvents
+  audio: GameAudioEvents,
+  attacker?: EnemyState | 'projectile',
 ): boolean {
   const player = state.player;
+  // Count an actual incoming hit in the opening five ticks of a dash.
+  // Falling into lava, touching spikes or chaining invulnerability never pays.
+  if (attacker && player.dodgeAvailable && player.dashTimer >= DASH_DURATION - 5 / 60 - 1e-6 &&
+      player.invulnTimer <= 0 && player.ultimateActiveTimer <= 0 && state.mode === 'playing' && !state.isHomestead) {
+    player.dodgeAvailable = false;
+    player.counterTimer = COUNTER_WINDOW;
+    player.counterTargetId = attacker === 'projectile' ? null : attacker.id;
+    player.attackCooldown = 0;
+    player.invulnTimer = .24;
+    addBondEnergy(state, 15);
+    state.hitStopTimer = Math.max(state.hitStopTimer, .055);
+    audio.perfectDodge = true;
+    const x = player.x + player.w / 2;
+    const y = player.y + player.h / 2;
+    for (let i = 0; i < 12; i++) {
+      const a = i * Math.PI / 6;
+      state.particles.push({
+        x, y, vx: Math.cos(a) * 95, vy: Math.sin(a) * 78, gravity: 0,
+        color: i % 2 ? '#ffdf77' : '#a1ffec', size: i % 3 ? 1.5 : 2, life: .3, maxLife: .3, glow: true,
+      });
+    }
+    return false;
+  }
   if (
     player.invulnTimer > 0 ||
     player.dashTimer > 0 ||
@@ -1165,6 +1191,8 @@ export function damagePlayer(
   }
 
   player.hp = Math.max(0, player.hp - damage);
+  player.counterTimer = 0;
+  player.counterTargetId = null;
   player.comboCount = 0;
   if (state.isBossRush) state.bossRushTookDamage = true;
 
@@ -1506,7 +1534,7 @@ export function resolveCombat(state: GameState, audio: GameAudioEvents): void {
     if (rectsOverlap(playerHurtbox, enemyHitbox)) {
       const bossCharge = (enemy.kind === 'boss_scarecrow' || enemy.kind === 'boss_crab' ||
         enemy.kind === 'boss_lava_lizard') && enemy.state === 'charge';
-      damagePlayer(state, enemy.contactDamage + (bossCharge ? 1 : 0), enemy.x + enemy.w * 0.5, audio);
+      damagePlayer(state, enemy.contactDamage + (bossCharge ? 1 : 0), enemy.x + enemy.w * 0.5, audio, enemy);
       break;
     }
   }
@@ -1520,7 +1548,7 @@ export function resolveCombat(state: GameState, audio: GameAudioEvents): void {
       h: Math.max(2, proj.radius * 2 - 2),
     };
     if (rectsOverlap(playerHurtbox, projRect)) {
-      if (damagePlayer(state, proj.damage, proj.x, audio)) {
+      if (damagePlayer(state, proj.damage, proj.x, audio, 'projectile')) {
         proj.life = 0;
       }
     }

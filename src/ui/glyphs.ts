@@ -1,5 +1,7 @@
 // All glyphs share a 24-unit grid so that their strokes line up at small sizes.
 const paths = {
+  bell: 'M5 15c2-2 1-8 4-10a5 5 0 0 1 6 0c3 2 2 8 4 10l2 2H3zM10 20q2 3 4 0M12 2v2',
+  skip: 'M4 5l9 7-9 7zM15 6l6 6-6 6',
   blade: 'M4 20l5-5m-4-3 7 7M8 14l3 3 9-10V4h-3L7 13m-4 5 3 3',
   map: 'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15m6-12v15',
   house: 'M2 11l10-8 10 8M5 10v10h5v-6h4v6h5V10M16 5V3h3v5',

@@ -264,6 +264,7 @@ export function getWeaponDisplayName(kind: WeaponKind, level: WeaponLevel): stri
 export function createDefaultSaveData(): SaveData {
   return {
     version: 5,
+    chimes: [],
     coins: 60, // Cozy starter pouch so players can immediately feed Jett or try the homestead!
     highScore: 0,
     clues: [],
@@ -329,6 +330,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isValidSave(save: SaveData): boolean {
   const isCostume = (id: JettCostume) => JETT_COSTUMES.some((costume) => costume.id === id);
   return isRecord(save) && isRecord(save.weaponLevels) && isRecord(save.stats)
+    && Array.isArray(save.chimes) && save.chimes.every(id => Number.isInteger(id) && id >= 0 && id < 18)
+    && new Set(save.chimes).size === save.chimes.length
     && [save.version, save.coins, save.highScore, save.jettAffinityXp].every(Number.isFinite)
     && [save.xiaoJingRescued, save.boughtTotem, save.boughtBento].every((value) => typeof value === 'boolean')
     && Array.isArray(save.clues) && save.clues.every((clue) => ALL_CLUE_IDS.includes(clue))
