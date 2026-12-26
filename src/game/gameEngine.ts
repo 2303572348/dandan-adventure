@@ -40,7 +40,7 @@ import {
   updateChestsAndTotems,
   updateMushrooms,
 } from './mushroomSystem';
-import { isSolidTile, moveAndCollide, rectsOverlap } from './physics';
+import { dropThroughPlatform, isSolidTile, moveAndCollide, rectsOverlap } from './physics';
 import { updateWindChimes } from './windChimes';
 import {
   createPracticeSave,
@@ -468,7 +468,7 @@ function buildStateFromLevel(
           y: (level.xiaoJingTile.y + 1) * TILE_SIZE - 22,
         }
       : isHomestead && save.xiaoJingRescued
-        ? { x: 30.2 * TILE_SIZE, y: 16 * TILE_SIZE - 28 }
+        ? { x: 30.2 * TILE_SIZE, y: 16 * TILE_SIZE - 22 }
         : null,
     xiaoJingFreed: isHomestead && save.xiaoJingRescued,
     totemOverlayTimer: 0,
@@ -522,7 +522,7 @@ export function enterHomestead(carry?: PersistentProgress): GameState {
   const save = carry?.saveData ?? loadSaveData();
   const level = buildHomesteadLevel();
   if (save.xiaoJingRescued) {
-    level.props.push({ kind: 'soup_pot', x: 32 * TILE_SIZE, y: 16 * TILE_SIZE, layer: 'front' });
+    level.props.push({ kind: 'soup_pot', x: 33.5 * TILE_SIZE, y: 16 * TILE_SIZE, layer: 'back' });
   }
   return buildStateFromLevel(level, 'playing', save, carry, {
     playIntroDialogue: false,
@@ -977,17 +977,21 @@ function updatePlayer(
 
   if (player.hugTimer > 0) {
     player.hugTimer = Math.max(0, player.hugTimer - dt);
-    if (input.left || input.right || input.jumpPressed || input.attackPressed || input.dashPressed) {
+    if (input.left || input.right || input.jumpPressed || input.attackPressed || input.dashPressed || input.downPressed) {
       player.hugTimer = 0;
       state.cat.hugTimer = 0;
-    } else {
-      player.vx = 0;
-      return;
-    }
+    } else player.vx = 0;
   }
 
   if (tryEnterWarpPipe(state, input, audio)) {
     return;
+  }
+
+  if (input.downHeld && (input.jumpPressed || (input.downPressed && !input.attackPressed)) &&
+      player.dashTimer <= 0 && dropThroughPlatform(player, state.tiles, state.movingPlatforms)) {
+    player.coyoteTimer = 0;
+    player.jumpBufferTimer = 0;
+    player.idleTime = 0;
   }
 
   if (input.selectSlot !== null) {
@@ -998,7 +1002,7 @@ function updatePlayer(
 
   if (input.interactPressed) {
     handleInteractKey(state, audio);
-    if (state.dialogueQueue.length > 0 || player.hugTimer > 0 || state.homesteadModal !== null) {
+    if (state.dialogueQueue.length > 0 || state.homesteadModal !== null) {
       return;
     }
   }
@@ -1503,9 +1507,6 @@ export function stepGame(
   if (state.warpFlashTimer > 0) {
     state.warpFlashTimer = Math.max(0, state.warpFlashTimer - dt);
   }
-  if (state.bossIntroTimer > 0) {
-    state.bossIntroTimer = Math.max(0, state.bossIntroTimer - dt);
-  }
 
   // Title Screen
   if (state.mode === 'title') {
@@ -1686,6 +1687,22 @@ export function stepGame(
     audio.jump = true;
     return audio;
   }
+
+  // A guardian's title card should never hide a live attack or eat into a
+  // timed challenge. Keep the clock still while drafting a blessing, too.
+  const engage = input.attackPressed || input.dashPressed || input.ultimatePressed || input.confirmPressed ||
+    input.jumpPressed || input.interactPressed;
+  if (state.bossIntroTimer > 0 && state.bossTriggered && !engage &&
+      state.enemies.some(e => e.alive && e.kind === state.level.stageBossKind)) {
+    state.bossIntroTimer = Math.max(0, state.bossIntroTimer - dt);
+    clearActionBuffers(state.player);
+    updateCamera(state, dt);
+    state.player.animTime += dt;
+    state.cat.animTime += dt;
+    updateEffects(state, dt);
+    return audio;
+  }
+  state.bossIntroTimer = 0;
 
   if (state.stageBannerTimer > 0) state.stageBannerTimer = Math.max(0, state.stageBannerTimer - dt);
   if (state.shakeTimer > 0) state.shakeTimer = Math.max(0, state.shakeTimer - dt);

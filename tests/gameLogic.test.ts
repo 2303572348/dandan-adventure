@@ -69,6 +69,40 @@ function makeProjectile(overrides: Partial<Projectile> = {}): Projectile {
 }
 
 describe('蛋蛋与 Jett 的配合', () => {
+  it('站在蘑菇平台上向下即可去取信物，穿过一层后仍能着地', () => {
+    const s = startNewGame(2, false);
+    Object.assign(s.player, { x: 53 * TILE_SIZE, y: 9 * TILE_SIZE - s.player.h, onGround: true });
+    stepFrames(s, 25, i => emptyInput({ downHeld: true, downPressed: i === 0 }));
+    expect(s.player.onGround).toBe(true);
+    expect(s.player.y + s.player.h).toBe(12 * TILE_SIZE);
+    stepFrames(s, 25, i => emptyInput({ downHeld: true, jumpPressed: i === 0, jumpHeld: i === 0 }));
+    expect(s.player.y + s.player.h).toBe(16 * TILE_SIZE);
+    stepFrames(s, 5, i => emptyInput({ downHeld: true, downPressed: i === 0 }));
+    expect(s.player.y + s.player.h).toBe(16 * TILE_SIZE);
+  });
+
+  it('跳起后抱着 Jett 仍会落地，反复互动不能悬停', () => {
+    const s = startNewGame(0, false);
+    stepFrames(s, 20, i => emptyInput({ jumpPressed: i === 0, jumpHeld: true }));
+    expect(s.player.onGround).toBe(false);
+    const events = stepFrames(s, 53, i => emptyInput({ interactPressed: i % 5 === 0 }));
+    expect(events.catPurr).toBe(true);
+    expect(s.player.onGround).toBe(true);
+    expect(s.cat.y + s.cat.h).toBe(s.player.y + s.player.h);
+  });
+
+  it('登场介绍期间伤害和连战秒表暂停，主动冲刺则立即向前', () => {
+    const s = startBossRush();
+    const start = s.player.x;
+    stepFrames(s, 46, () => emptyInput({ right: true }));
+    expect(s.bossRushTimer).toBe(0);
+    expect(s.player.x).toBe(start);
+    expect(s.player.hp).toBe(s.player.maxHp);
+    const events = stepGame(s, emptyInput({ right: true, dashPressed: true }), 1/60);
+    expect(events.dash).toBe(true);
+    expect(s.player.x).toBeGreaterThan(start);
+    expect(s.bossIntroTimer).toBe(0);
+  });
   it('农舍的信箱优先于拥抱，团聚后有小井的新便条', () => {
     const home = enterHomestead();
     stepGame(home, emptyInput({ interactPressed: true }), 1 / 60);

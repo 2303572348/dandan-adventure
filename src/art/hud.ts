@@ -4,6 +4,7 @@ import { getWeaponDisplayName } from '../game/saveSystem';
 import { chimeCount } from '../game/windChimes';
 import { DASH_COOLDOWN, TILE_SIZE, type GameState } from '../game/types';
 import { drawPixelText } from './pixelRenderer';
+import { drawActor } from './actors';
 import type { SpriteAtlas } from './sprites';
 
 const ivory = '#fff7dc';
@@ -73,7 +74,10 @@ export function drawVitals(ctx: Ctx, atlas: SpriteAtlas, state: GameState, touch
   ctx.beginPath(); ctx.arc(68, 63, 31, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#234159';
   ctx.beginPath(); ctx.arc(68, 63, 28, 0, Math.PI * 2); ctx.fill();
-  ctx.drawImage(atlas.dandan.idle[0].normal, 43, 40, 60, 50);
+  ctx.save();
+  ctx.clip();
+  if (!drawActor(ctx, 'dandan', 0, 67, 99, 1, 60)) ctx.drawImage(atlas.dandan.idle[0].normal, 43, 40, 60, 50);
+  ctx.restore();
   if (!p.onGround && !state.isHomestead && p.canJettJump) {
     ctx.fillStyle = mint;
     ctx.fillRect(84, 81, 10, 7);

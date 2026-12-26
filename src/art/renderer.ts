@@ -1,4 +1,5 @@
 import { drawJourney, drawVitals, plate } from './hud';
+import { drawActor, drawCompanion, drawHero, preloadActors } from './actors';
 import { drawCounterHint, drawDuoWorld } from './duo';
 import { drawLandmark } from './landmarks';
 import { drawLedge, drawTerrain } from './terrain';
@@ -158,6 +159,7 @@ export class GameRenderer {
 
   constructor() {
     this.atlas = getSpriteAtlas();
+    preloadActors();
   }
 
   public render(ctx: CanvasRenderingContext2D, state: GameState, touchMode = false): void {
@@ -169,7 +171,8 @@ export class GameRenderer {
 
     let shakeX = 0;
     let shakeY = 0;
-    if (!this.reducedMotion && this.screenShakeEnabled && state.mode !== 'paused' && state.shakeTimer > 0) {
+    if (!this.reducedMotion && this.screenShakeEnabled && (state.mode === 'playing' || state.mode === 'title') &&
+        !state.dialogueQueue.length && !state.blessingChoices.length && !state.journalOpen && state.shakeTimer > 0) {
       const mag = state.shakeIntensity * Math.min(1, state.shakeTimer * 6);
       shakeX = Math.round((Math.random() - 0.5) * 2 * mag);
       shakeY = Math.round((Math.random() - 0.5) * 2 * mag);
@@ -211,15 +214,18 @@ export class GameRenderer {
     this.drawChestsAndTotems(ctx, state, camX, camY, t);
     this.drawClues(ctx, state, camX, camY, t);
     this.drawMushrooms(ctx, state, camX, camY, t);
+    this.drawEnemies(ctx, state, camX, camY, t);
     this.drawXiaoJing(ctx, state, camX, camY, t);
 
     this.drawFootfall(ctx, state, camX, camY);
-    drawDuoWorld(ctx, state, camX, camY, this.reducedMotion);
-    this.drawCatJett(ctx, state, camX, camY, t);
+    if (!state.dialogueQueue.length) drawDuoWorld(ctx, state, camX, camY, this.reducedMotion);
+    if (state.cat.hugTimer <= 0) this.drawCatJett(ctx, state, camX, camY, t);
     this.drawDandan(ctx, state, camX, camY);
-    this.drawEnemies(ctx, state, camX, camY, t);
-    this.drawProjectiles(ctx, state, camX, camY, t);
-    this.drawSlashes(ctx, state, camX, camY);
+    if (state.cat.hugTimer > 0) this.drawCatJett(ctx, state, camX, camY, t);
+    if (!state.dialogueQueue.length) {
+      this.drawProjectiles(ctx, state, camX, camY, t);
+      this.drawSlashes(ctx, state, camX, camY);
+    }
 
     for (const prop of state.level.props) {
       if (prop.layer === 'front') {
@@ -228,7 +234,7 @@ export class GameRenderer {
       }
     }
 
-    this.drawParticles(ctx, state, camX, camY);
+    if (!state.dialogueQueue.length) this.drawParticles(ctx, state, camX, camY);
     drawBiomeWeather(ctx, state.level.biome, camX, t, camY);
     applyDynamicLightingAndBloom(ctx, state, palette, camX, camY, t);
     drawForegroundParallaxSilhouettes(ctx, state.level.biome, palette, camX, camY, t);
@@ -246,14 +252,18 @@ export class GameRenderer {
       ctx.fillRect(0, 0, HD_WIDTH, HD_HEIGHT);
     }
 
-    this.drawWorldPromptsHD(ctx, state, camX, camY, t, touchMode);
-    this.drawFloatingTextsHD(ctx, state, camX, camY);
+    const inWorld = state.mode === 'playing' && !state.dialogueQueue.length && !state.journalOpen &&
+      !state.homesteadModal && !state.blessingChoices.length && state.bossIntroTimer <= 0;
+    if (inWorld) {
+      this.drawWorldPromptsHD(ctx, state, camX, camY, t, touchMode);
+      this.drawFloatingTextsHD(ctx, state, camX, camY);
+    }
 
     if (!this.reducedMotion && state.totemOverlayTimer > 0) {
       this.drawTotemReviveOverlayHD(ctx, state);
     }
 
-    if (state.mode !== 'title' && !state.dialogueQueue.length && !state.journalOpen && !state.homesteadModal && !state.blessingChoices.length) {
+    if (inWorld) {
       drawVitals(ctx, this.atlas, state, touchMode);
       drawCounterHint(ctx, state, touchMode);
       const obscured = !state.isBossRush && !state.isHomestead && CHIME_ROUTES[state.level.biome].bells.some(
@@ -273,7 +283,7 @@ export class GameRenderer {
       if (obscured) ctx.restore();
       if (!state.isHomestead) this.drawComboCounterHD(ctx, state, t);
     }
-    if (!this.reducedMotion) drawUltimateCutinHD(ctx, this.atlas, state);
+    if (inWorld && !this.reducedMotion) drawUltimateCutinHD(ctx, this.atlas, state);
     drawBossIntroLetterboxHD(ctx, state);
     if (state.blessingChoices.length > 0 && state.mode === 'playing') {
       drawBlessingDraftModalHD(ctx, state, this.interactiveButtons);
@@ -282,7 +292,7 @@ export class GameRenderer {
       drawHomesteadModalHD(ctx, this.atlas, state, this.interactiveButtons);
     }
     this.drawOverlaysHD(ctx, state, t, touchMode);
-    drawAchievementToastsHD(ctx, state);
+    if (inWorld) drawAchievementToastsHD(ctx, state);
   }
 
   // ---------------- WORLD SPACE HELPERS (scaled 3x) ----------------
@@ -914,9 +924,11 @@ export class GameRenderer {
     if (sx < -40 || sx > WORLD_VIEW_W + 40) return;
 
     drawContactShadow(ctx, sx + 10, sy + 21, 18);
-    const waving = Math.floor(t * 4) % 2 === 0;
-    const bounce = state.xiaoJingFreed ? Math.round(Math.abs(Math.sin(t * 7)) * 4) : 0;
-    drawBakedSprite(
+    const waving = t % 4.5 < 1.1;
+    const pose = state.isHomestead ? state.dialogueQueue.length ? 2 : waving ? 1 : 0
+      : state.xiaoJingFreed ? 5 : state.xiaoJingRescueReady ? 4 : 3;
+    const bounce = pose === 5 && !this.reducedMotion ? Math.abs(Math.sin(t * 7)) * 4 : 0;
+    if (!drawActor(ctx, 'xiaojing', pose, sx + 10, sy + 22 - bounce, -1, pose === 3 ? 21 : 27)) drawBakedSprite(
       ctx,
       waving ? this.atlas.xiaoJing.wave : this.atlas.xiaoJing.idle,
       sx,
@@ -1052,8 +1064,9 @@ export class GameRenderer {
   ): void {
     const cat = state.cat;
 
-    for (const img of cat.afterimages) {
+    if (!state.dialogueQueue.length) for (const img of cat.afterimages) {
       ctx.globalAlpha = (img.life / img.maxLife) * 0.45;
+      if (drawActor(ctx, 'jett', 7, img.x + cat.w / 2 - camX, img.y + cat.h - camY, img.facing, 14)) continue;
       drawBakedSprite(
         ctx,
         this.atlas.cat.pounce,
@@ -1088,12 +1101,14 @@ export class GameRenderer {
     const trot = cat.onGround && cat.hugTimer <= 0 && Math.abs(cat.vx) > 28
       ? Math.abs(Math.round(Math.sin(cat.animTime * 19))) : 0;
     const catDrawY = Math.round(cat.y - camY - 1) - trot;
-    drawBakedSprite(ctx, spr, catDrawX, catDrawY, cat.facing, false);
-    drawJettCostumeOverlay(ctx, cat.costume, catDrawX, catDrawY, cat, t);
+    if (!drawCompanion(ctx, cat, camX, camY)) {
+      drawBakedSprite(ctx, spr, catDrawX, catDrawY, cat.facing, false);
+      drawJettCostumeOverlay(ctx, cat.costume, catDrawX, catDrawY, cat, t);
+    }
 
     // Compact icon bubble (only when not displaying Jett's coaching text)
     if (
-      !cat.speechText &&
+      !state.dialogueQueue.length && !cat.speechText &&
       (cat.mood === 'love' || cat.mood === 'scared' || cat.mood === 'mushroom' || cat.idleAction === 'loaf')
     ) {
       const bx = Math.round(cat.x + cat.w * 0.5 - camX - 6);
@@ -1135,7 +1150,7 @@ export class GameRenderer {
     }
 
     // Cat-Paw Lock-On Reticle
-    if (cat.lockedEnemyId !== null) {
+    if (cat.lockedEnemyId !== null && !state.dialogueQueue.length) {
       const target = state.enemies.find((e) => e.id === cat.lockedEnemyId && e.alive);
       if (target) {
         const rx = Math.round(target.x + target.w * 0.5 - camX);
@@ -1163,19 +1178,22 @@ export class GameRenderer {
     const weapon = getActiveWeapon(p);
 
     ctx.save();
-    for (const img of p.dashAfterimages) {
+    if (!state.dialogueQueue.length) for (const img of p.dashAfterimages) {
       const life = img.life / img.maxLife;
       const x = Math.round(img.x - camX + (img.facing > 0 ? -4 : -6));
       const y = Math.round(img.y - camY - 1);
       ctx.globalAlpha = life * 0.33;
-      drawBakedSprite(ctx, this.atlas.dandan.dash, x, y, img.facing);
+      if (!drawActor(ctx, 'moves', 4, img.x + p.w / 2 - camX, img.y + p.h - camY, img.facing, 18)) {
+        drawBakedSprite(ctx, this.atlas.dandan.dash, x, y, img.facing);
+      }
       const tail = 5 + Math.round(life * 12);
       const back = x + (img.facing > 0 ? 4 : 19);
       drawMotionStreak(ctx, back, y + 12, img.facing * tail, -2, 3, '#9ef4ef', 0.85);
     }
     ctx.restore();
 
-    const isInvulnBlink = p.invulnTimer > 0 && Math.floor(p.invulnTimer * 18) % 2 === 0;
+    const isInvulnBlink = !this.reducedMotion && !state.dialogueQueue.length &&
+      p.invulnTimer > 0 && Math.floor(p.invulnTimer * 18) % 2 === 0;
     let spr = this.atlas.dandan.idle[Math.floor(p.animTime * 2.2) % 2];
     if (p.hurtTimer > 0) {
       spr = this.atlas.dandan.hurt;
@@ -1200,7 +1218,7 @@ export class GameRenderer {
     const drawY = Math.round(p.y - camY - 1);
 
     // Human-Cat Ultimate Cyclone Aura!
-    if (p.ultimateActiveTimer > 0 && p.ultimateKind === 'whirlwind') {
+    if (!state.dialogueQueue.length && p.ultimateActiveTimer > 0 && p.ultimateKind === 'whirlwind') {
       ctx.save();
       ctx.strokeStyle = '#7ef2ff';
       ctx.lineWidth = 2;
@@ -1215,16 +1233,20 @@ export class GameRenderer {
     }
 
     if (p.attackSpeedBuffTimer > 0) {
-      ctx.fillStyle = 'rgba(255, 224, 92, 0.25)';
-      ctx.fillRect(drawX + 2, drawY, 18, 20);
+      drawPixelGlow(ctx, drawX + 11, drawY + 10, 16, 'honey', .35);
     } else if (p.speedBuffTimer > 0) {
-      ctx.fillStyle = 'rgba(116, 238, 255, 0.24)';
-      ctx.fillRect(drawX + 2, drawY, 18, 20);
+      drawPixelGlow(ctx, drawX + 11, drawY + 10, 16, 'aqua', .35);
     }
 
     // Mario Pipe Pop-Out emergence scale animation!
     const pipeScale =
       p.pipeWarpTimer > 0 ? 0.35 + (1 - p.pipeWarpTimer / 0.36) * 0.65 : 1;
+
+    ctx.save();
+    if (isInvulnBlink) ctx.globalAlpha = .65;
+    const painted = drawHero(ctx, this.atlas, state, camX, camY, landing && landingAge < .075, pipeScale);
+    ctx.restore();
+    if (painted) return;
 
     const speed = Math.abs(p.vx);
     if (pipeScale >= 0.99 && (speed > 25 || dash > 0)) {
@@ -1288,7 +1310,29 @@ export class GameRenderer {
       const sx = Math.round(e.x - camX);
       const sy = Math.round(e.y - camY);
       if (sx < -64 || sx > WORLD_VIEW_W + 64 || sy < -64 || sy > WORLD_VIEW_H + 30) continue;
-      this.drawSingleEnemy(ctx, e, sx, sy, e.hitFlashTimer > 0, t);
+      // During the frozen transformation, hold the new crown above the
+      // heroes. No combat positions or collision boxes are changed.
+      const transforming = e.kind === 'boss_slime' && e.phase > 1 &&
+        state.dialogueQueue.length > 0 && state.bossTriggered;
+      if (transforming) {
+        const y = Math.max(16, Math.min(sy, Math.round(state.player.y - camY) - e.h - 11));
+        const cx = sx + e.w / 2;
+        drawPixelGlow(ctx, cx, y + e.h / 2, e.w, e.phase === 2 ? 'violet' : 'honey', .6);
+        this.drawSingleEnemy(ctx, e, sx, y, false, t);
+        for (let i = 0; i < 7; i++) {
+          const a = i * Math.PI * 2 / 7 + (this.reducedMotion ? 0 : t * .8);
+          drawGlint(ctx, Math.round(cx + Math.cos(a) * (e.w / 2 + 8)),
+            Math.round(y + e.h / 2 + Math.sin(a) * (e.h / 2 + 5)), i % 2 + 1, '#ffe598');
+        }
+        continue;
+      }
+      this.drawSingleEnemy(ctx, e, sx, sy, false, t);
+      if (!this.reducedMotion && !state.dialogueQueue.length && e.hitFlashTimer > .09) {
+        ctx.save();
+        ctx.globalAlpha = (e.hitFlashTimer - .09) * 7;
+        this.drawSingleEnemy(ctx, e, sx, sy, true, t);
+        ctx.restore();
+      }
     }
   }
 
@@ -1700,7 +1744,9 @@ export class GameRenderer {
       const bx = (HD_WIDTH - boxW) / 2;
       const by = touchMode ? 178 : 623 - (rows.length - 1) * 25;
       plate(ctx, bx, by, boxW, boxH, '#e6ca8a99');
-      ctx.drawImage(this.atlas.cat.idle[0].normal, bx + 10, by + (boxH - 34) / 2, 52, 34);
+      if (!drawActor(ctx, 'jett', 1, bx + 34, by + boxH/2 + 20, 1, 42)) {
+        ctx.drawImage(this.atlas.cat.idle[0].normal, bx + 10, by + (boxH - 34) / 2, 52, 34);
+      }
       rows.forEach((row, i) =>
         drawPixelText(ctx, row, bx + 72, by + 11 + i * 25, '#fff2cf', 19, 'left', '', boxW - 85)
       );
@@ -1712,7 +1758,7 @@ export class GameRenderer {
         const pos = this.toScreen(pipe.x + pipe.w * 0.5, pipe.y - 14, camX, camY);
         drawPixelText(
           ctx,
-          `按 ${touchMode ? '「管道」' : '[S]'} 钻入 → ${pipe.label ?? '秘室'}`,
+          `按 ${touchMode ? '「下落」' : '[S]'} 钻入 → ${pipe.label ?? '秘室'}`,
           pos.x,
           pos.y - 18,
           '#b8ffa6',
@@ -1938,14 +1984,25 @@ export class GameRenderer {
     if (state.floatingTexts.length === 0) return;
     ctx.save();
     ctx.lineJoin = 'round';
-    for (const ft of state.floatingTexts) {
+    const occupied: { x: number; y: number; half: number; h: number }[] = [];
+    for (let i = state.floatingTexts.length - 1; i >= 0; i--) {
+      const ft = state.floatingTexts[i];
       const pos = this.toScreen(ft.x, ft.y, camX, camY);
       if (pos.x < -90 || pos.x > HD_WIDTH + 90 || pos.y < -32 || pos.y > HD_HEIGHT + 32) continue;
       const life = Math.max(0, Math.min(1, ft.life / ft.maxLife));
       const impact = /^[+-]\d/.test(ft.text) || /^(暴击|晶甲|熔甲|晶核)/.test(ft.text);
       const pop = impact ? Math.max(0, Math.round((life - 0.76) * 19)) : 0;
       ctx.globalAlpha = Math.min(1, life * 2.5);
-      drawPixelText(ctx, ft.text, pos.x, pos.y - pop, ft.color, (ft.size ?? 15) + pop,
+      const size = (ft.size ?? 15) + pop;
+      const half = Math.min(220, size * (ft.text.replace(/[ -~]/g, '').length + ft.text.length) * .27);
+      let y = pos.y - pop;
+      for (const placed of occupied) {
+        if (Math.abs(pos.x - placed.x) < placed.half + half &&
+          y < placed.y + placed.h && y + size + 4 > placed.y) y = placed.y - size - 5;
+      }
+      if (y < 20) continue;
+      occupied.push({ x: pos.x, y, half, h: size + 4 });
+      drawPixelText(ctx, ft.text, pos.x, y, ft.color, size,
         'center', impact ? '' : '#2d140c', undefined, impact ? '#351c27' : undefined);
     }
     ctx.restore();
@@ -2180,10 +2237,13 @@ export class GameRenderer {
       { sprite: this.atlas.cat.loaf[0].normal, x: 640 },
       { sprite: this.atlas.xiaoJing.wave.flipped, x: 768 },
     ];
-    for (const { sprite, x } of scene) {
+    for (const [i, { sprite, x }] of scene.entries()) {
       ctx.fillStyle = '#d3a28d';
       ctx.fillRect(x - 35, 323, 70, 6);
-      ctx.drawImage(sprite, x - sprite.width * 2, 323 - sprite.height * 4, sprite.width * 4, sprite.height * 4);
+      const sheet = (['moves', 'jett', 'xiaojing'] as const)[i];
+      if (!drawActor(ctx, sheet, [11, 1, 1][i], x, 323, i === 2 ? -1 : 1, [86, 69, 108][i])) {
+        ctx.drawImage(sprite, x - sprite.width * 2, 323 - sprite.height * 4, sprite.width * 4, sprite.height * 4);
+      }
     }
     const pulse = Math.sin(t * 3) > 0;
     const stars = [{ x: 431, y: 244 }, { x: 598, y: 224 }, { x: 699, y: 243 }, { x: 850, y: 226 }];

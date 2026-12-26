@@ -213,7 +213,8 @@ function tick(dt: number): void {
     const events: GameAudioEvents = {};
     const defendingMenu = !!state.dialogueQueue.length || state.journalOpen || state.blessingChoices.length > 0 || state.homesteadModal !== null;
     if (prefs.quickText && state.dialogueQueue.length) state.dialogueCharCount = state.dialogueQueue[0].text.length;
-    if (prefs.holdAttack && snapshot.attackHeld && !defendingMenu && state.mode === 'playing' && state.player.attackCooldown <= dt) {
+    if (prefs.holdAttack && snapshot.attackHeld && !defendingMenu && state.mode === 'playing' &&
+        state.bossIntroTimer <= 0 && state.player.attackCooldown <= dt) {
       snapshot.attackPressed = true;
     }
     routeClick(snapshot, events);

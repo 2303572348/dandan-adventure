@@ -68,6 +68,34 @@ export interface MoveResult {
   inLava: boolean;
 }
 
+/** Move the feet below just the surface we are standing on. This leaves
+ * lower shelves, solid ground and walls collidable on the very next tick. */
+export function dropThroughPlatform(
+  body: PhysicsBody, tiles: TileType[][], moving: MovingPlatform[],
+): boolean {
+  if (!body.onGround) return false;
+  const feet = body.y + body.h;
+  const ty = Math.round(feet / TILE_SIZE);
+  const onTileLine = Math.abs(ty * TILE_SIZE - feet) < .1;
+  let supported = false;
+  const first = Math.floor((body.x + 1) / TILE_SIZE);
+  const last = Math.floor((body.x + body.w - 1) / TILE_SIZE);
+  for (let tx = first; tx <= last; tx++) {
+    // Includes the case of a lift passing immediately above solid ground.
+    if (isSolidTile(getTileAt(tiles, tx, Math.floor((feet + 6) / TILE_SIZE)))) return false;
+    if (onTileLine && isOneWayTile(getTileAt(tiles, tx, ty))) supported = true;
+  }
+  for (const mp of moving) {
+    if (body.x + body.w <= mp.prevX + 1 || body.x >= mp.prevX + mp.w - 1) continue;
+    if (Math.abs(feet - mp.prevY) < .5) supported = true;
+  }
+  if (!supported) return false;
+  body.y += 6;
+  body.vy = 95;
+  body.onGround = false;
+  return true;
+}
+
 export function moveAndCollide(
   body: PhysicsBody,
   tiles: TileType[][],

@@ -1,4 +1,5 @@
 import { BLESSING_MAP } from '../game/blessings';
+import { drawActor } from './actors';
 import { BOSS_RUSH_WAVES } from '../game/bossRush';
 import { ALL_LEVELS } from '../game/levels';
 import {
@@ -98,8 +99,8 @@ export function drawUltimateCutinHD(
   drawPixelSlashArc(ctx, 280, 321, 1, 0.26 + (1 - ratio) * 0.7, 53,
     '#fff0a6', '#e69b59', state.player.ultimateKind === 'meteor');
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(atlas.dandan.attack[1].normal, 231, 270, 120, 100);
-  ctx.drawImage(atlas.cat.pounce.flipped, 918, 292, 120, 80);
+  if (!drawActor(ctx, 'moves', 1, 304, 371, 1, 97)) ctx.drawImage(atlas.dandan.attack[1].normal, 231, 270, 120, 100);
+  if (!drawActor(ctx, 'jett', 7, 977, 367, -1, 86)) ctx.drawImage(atlas.cat.pounce.flipped, 918, 292, 120, 80);
 
   drawPixelText(ctx, '人猫合体奥义', 640, 263, '#8ef7ff', 22, 'center', '#1b1429');
   drawPixelText(ctx, meta.name, 640, 304, '#ffe86b', 46, 'center', '#4a1b10', 490, '#352245');
@@ -111,7 +112,7 @@ export function drawBossIntroLetterboxHD(
   ctx: CanvasRenderingContext2D,
   state: GameState
 ): void {
-  if (state.bossIntroTimer <= 0) return;
+  if (state.bossIntroTimer <= 0 || state.blessingChoices.length > 0) return;
   const progress = 1 - state.bossIntroTimer / 1.35;
   const barH = progress < 0.15 ? (progress / 0.15) * 78 : progress > 0.82 ? ((1 - progress) / 0.18) * 78 : 78;
   const alpha = progress > 0.82 ? (1 - progress) / 0.18 : Math.min(1, progress * 6);
@@ -416,7 +417,7 @@ export function drawHomesteadModalHD(
     // Top row: Feed 小鱼干 + Switch Human-Cat Ultimate [R]
     drawStardewPanel(ctx, mx + 26, my + 86, 326, 152, '#fff5db');
     drawItemWell(ctx, mx + 42, my + 101, 80, 62, '#eccd9a');
-    ctx.drawImage(atlas.cat.loaf[0].normal, mx + 46, my + 108, 72, 48);
+    if (!drawActor(ctx, 'jett', 2, mx + 82, my + 156, 1, 49)) ctx.drawImage(atlas.cat.loaf[0].normal, mx + 46, my + 108, 72, 48);
     drawPixelText(ctx, '香烤小鱼干', mx + 130, my + 106, '#8a3214', 18, 'left', '');
     drawPixelText(ctx, '亲密经验 +30 ♥', mx + 130, my + 134, UI_COLORS.inkWarm, 14, 'left', '');
     drawBtn(
@@ -522,7 +523,7 @@ export function drawHomesteadModalHD(
     }
 
     drawItemWell(ctx, mx + 47, my + 87, 106, 102, '#e9c692');
-    ctx.drawImage(atlas.xiaoJing.wave.normal, mx + 52, my + 90, 96, 96);
+    if (!drawActor(ctx, 'xiaojing', 1, mx + 100, my + 186, 1, 103)) ctx.drawImage(atlas.xiaoJing.wave.normal, mx + 52, my + 90, 96, 96);
     drawStardewPanel(ctx, mx + 164, my + 90, 864, 96, '#fff8e0');
     drawPixelText(
       ctx,

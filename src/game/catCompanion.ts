@@ -64,7 +64,7 @@ export function triggerHugJett(
   audio: GameAudioEvents
 ): boolean {
   const { player, cat } = state;
-  if (player.hugTimer > 0) return false;
+  if (player.hugTimer > 0 || player.dashTimer > 0 || player.hurtTimer > 0) return false;
 
   const targetX = player.x + (player.facing > 0 ? player.w - 3 : -cat.w + 3);
   cat.x = Math.max(4, targetX);
@@ -433,6 +433,11 @@ export function updateCatCompanion(
   if (cat.assistCooldown > 0) cat.assistCooldown = Math.max(0, cat.assistCooldown - dt);
   if (cat.hugTimer > 0) {
     cat.hugTimer = Math.max(0, cat.hugTimer - dt);
+    // Stay tucked against the scarf even when falling or riding a lift.
+    cat.x = Math.max(0, Math.min(state.level.widthTiles * TILE_SIZE - cat.w,
+      player.x + (player.facing > 0 ? player.w - 3 : -cat.w + 3)));
+    cat.y = player.y + player.h - cat.h;
+    cat.onGround = player.onGround;
     cat.vx = 0;
     cat.vy = 0;
     return;
