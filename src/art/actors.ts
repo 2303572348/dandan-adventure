@@ -2,6 +2,7 @@ import { getActiveWeapon } from '../game/combat';
 import { ATTACK_DURATION, type CatState, type Facing, type GameState, type PlayerState } from '../game/types';
 import { drawJettCostumeOverlay } from './bossAndCostumeArt';
 import type { SpriteAtlas } from './sprites';
+import { drawCut, loadSheet } from './sheets';
 
 type Context = CanvasRenderingContext2D;
 type Sheet = 'dandan' | 'moves' | 'jett' | 'xiaojing';
@@ -41,43 +42,18 @@ const frames: Record<Sheet, readonly Frame[]> = {
     [588,527,312,464,764,0,0], [1071,524,319,408,1245,0,0],
   ],
 };
-const sheets = new Map<Sheet, HTMLImageElement>();
-
-function load(sheet: Sheet) {
-  if (typeof Image === 'undefined') return;
-  let image = sheets.get(sheet);
-  if (!image) {
-    image = new Image();
-    image.decoding = 'async';
-    image.src = `${import.meta.env.BASE_URL}art/${sheet}.webp`;
-    sheets.set(sheet, image);
-  }
-  return image;
-}
-
 export function preloadActors() {
-  load('dandan');
-  load('jett');
-  load('moves');
+  loadSheet('dandan');
+  loadSheet('jett');
+  loadSheet('moves');
+  loadSheet('treasures');
 }
 
 export function drawActor(
   ctx: Context, sheet: Sheet, index: number, x: number, feet: number, facing: Facing, height: number,
 ): boolean {
-  const image = load(sheet);
-  if (!image?.complete || !image.naturalWidth) return false;
-  const [left, top, w, h, pivot] = frames[sheet][index];
-  const scale = height / h;
-  const ratio = image.naturalWidth / 1536;
-  const pad = 3;
-  ctx.save();
-  ctx.imageSmoothingEnabled = true;
-  ctx.translate(x, feet);
-  ctx.scale(facing, 1);
-  ctx.drawImage(image, (left-pad)*ratio, (top-pad)*ratio, (w+2*pad)*ratio, (h+2*pad)*ratio,
-    (left-pivot-pad)*scale, -(h+pad)*scale, (w+2*pad)*scale, (h+2*pad)*scale);
-  ctx.restore();
-  return true;
+  const cut = frames[sheet][index];
+  return drawCut(ctx, sheet, cut, x, feet, facing, height, cut[4]);
 }
 
 export function catPose(cat: CatState): number {

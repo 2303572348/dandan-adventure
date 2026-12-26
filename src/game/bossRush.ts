@@ -3,6 +3,7 @@ import { createEnemy } from './enemies';
 import { evaluateAchievements, persistSaveData } from './saveSystem';
 import {
   EnemyKind,
+  BOSS_INTRO_DURATION,
   GameAudioEvents,
   GameState,
   LevelDefinition,
@@ -139,7 +140,7 @@ export function spawnBossRushWave(
   state.enemies.push(boss);
 
   // Trigger dramatic Boss Cinematic Letterbox Intro!
-  state.bossIntroTimer = 1.35;
+  state.bossIntroTimer = BOSS_INTRO_DURATION;
   state.bossIntroTitle = spec.title;
   state.bossIntroSubtitle = spec.subtitle;
   audio.bossIntro = true;

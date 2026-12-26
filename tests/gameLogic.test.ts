@@ -103,6 +103,16 @@ describe('蛋蛋与 Jett 的配合', () => {
     expect(s.player.x).toBeGreaterThan(start);
     expect(s.bossIntroTimer).toBe(0);
   });
+  it('乘热风入场时，镜头同时看得见蛋蛋、炎蜥和落脚点', () => {
+    const s = startBossPractice(4, extractProgress(createTitleState(createDefaultSaveData())));
+    const boss = s.enemies[0];
+    s.player.y = 117;
+    s.player.onGround = false;
+    s.cameraY = 0;
+    stepFrames(s, 91);
+    expect(s.player.y - s.cameraY).toBeGreaterThan(40);
+    expect(boss.y + boss.h - s.cameraY).toBeLessThan(WORLD_VIEW_H - 30);
+  });
   it('农舍的信箱优先于拥抱，团聚后有小井的新便条', () => {
     const home = enterHomestead();
     stepGame(home, emptyInput({ interactPressed: true }), 1 / 60);

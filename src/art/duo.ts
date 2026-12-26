@@ -2,13 +2,29 @@ import { COUNTER_WINDOW, JETT_LIFT_TIME, WORLD_VIEW_W, type GameState } from '..
 import { CHIME_ROUTES } from '../game/windChimes';
 import { drawPixelGlow, drawPixelLine, drawPixelText } from './pixelRenderer';
 import { plate } from './hud';
+import { drawTreasure } from './treasures';
 
 type Ctx = CanvasRenderingContext2D;
 
-/** A small brass bell with a teal glass cap and a swinging vermilion ribbon. */
+/** The ribbon swings below the fixed hanging point. */
 export function drawBell(ctx: Ctx, x: number, y: number, t: number) {
-  const flick = Math.round(Math.sin(4 * t) * 2);
   drawPixelGlow(ctx, x, y, 21, 'honey', .73);
+  ctx.save();
+  ctx.translate(x, y - 10);
+  ctx.rotate(Math.sin(3.3 * t) * .13);
+  const ready = drawTreasure(ctx, 'bell', 0, 22, 22);
+  ctx.restore();
+  if (!ready) drawBrassBell(ctx, x, y, t);
+  for (let i = 0; i < 3; i++) {
+    const a = i * 2.094 + t * 1.8;
+    const sx = x + Math.round(Math.cos(a) * 12);
+    const sy = y + Math.round(Math.sin(a) * 8);
+    ctx.fillStyle = '#fff49b'; ctx.fillRect(sx, sy - 2, 1, 5); ctx.fillRect(sx - 1, sy, 3, 1);
+  }
+}
+
+function drawBrassBell(ctx: Ctx, x: number, y: number, t: number) {
+  const flick = Math.round(Math.sin(4 * t) * 2);
   drawPixelLine(ctx, x, y + 3, x + flick, y + 10, '#822e30', 3);
   drawPixelLine(ctx, x, y + 3, x + flick, y + 9, '#ff6251', 2);
   ctx.fillStyle = '#482437';
@@ -20,12 +36,6 @@ export function drawBell(ctx: Ctx, x: number, y: number, t: number) {
   ctx.fillStyle = '#ffda56'; ctx.fillRect(x - 3, y - 5, 5, 6);
   ctx.fillRect(x - 6, y + 1, 13, 2); ctx.fillRect(x - 1, y + 4, 3, 2);
   ctx.fillStyle = '#fffee2'; ctx.fillRect(x - 3, y - 4, 2, 4); ctx.fillRect(x - 5, y + 1, 6, 1);
-  for (let i = 0; i < 3; i++) {
-    const a = i * 2.094 + t * 1.8;
-    const sx = x + Math.round(Math.cos(a) * 12);
-    const sy = y + Math.round(Math.sin(a) * 8);
-    ctx.fillStyle = '#fff49b'; ctx.fillRect(sx, sy - 2, 1, 5); ctx.fillRect(sx - 1, sy, 3, 1);
-  }
 }
 
 export function drawDuoWorld(ctx: Ctx, s: GameState, cx: number, cy: number, reduced: boolean) {
@@ -37,6 +47,7 @@ export function drawDuoWorld(ctx: Ctx, s: GameState, cx: number, cy: number, red
     if (x < -24 || x > WORLD_VIEW_W + 24 || s.saveData.chimes.includes(bell.id)) continue;
     drawBell(ctx, Math.round(x), Math.round(bell.y - cy + Math.sin(t * 3) * 2), t);
   }
+  if (s.dialogueQueue.length) return;
   if (p.counterTimer > 0) {
     drawPixelGlow(ctx, p.x + 7 - cx, p.y + 9 - cy, 26, 'honey', .82);
     for (let i = 0; i < 7; i++) {

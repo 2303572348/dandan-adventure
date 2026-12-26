@@ -1,6 +1,6 @@
 {
   "name": "dandan-adventure",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "private": true,
   "description": "《蛋蛋闯关记》和小狸花 Jett 一起寻找小井的横版动作冒险",
   "type": "module",

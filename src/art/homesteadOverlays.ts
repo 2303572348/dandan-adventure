@@ -1,5 +1,6 @@
 import { BLESSING_MAP } from '../game/blessings';
 import { drawActor } from './actors';
+import { drawBestiary } from './creatures';
 import { BOSS_RUSH_WAVES } from '../game/bossRush';
 import { ALL_LEVELS } from '../game/levels';
 import {
@@ -13,7 +14,7 @@ import {
   JUKEBOX_TRACKS,
   WEAPON_UPGRADES,
 } from '../game/saveSystem';
-import { GameState, HD_HEIGHT, HD_WIDTH, Rect } from '../game/types';
+import { BOSS_INTRO_DURATION, GameState, HD_HEIGHT, HD_WIDTH, Rect } from '../game/types';
 import { UI_COLORS } from './palette';
 import { drawItemWell, drawPixelGlow, drawPixelLine, drawPixelSlashArc, drawPixelText, drawStardewPanel } from './pixelRenderer';
 import { SpriteAtlas } from './sprites';
@@ -110,38 +111,58 @@ export function drawUltimateCutinHD(
 
 export function drawBossIntroLetterboxHD(
   ctx: CanvasRenderingContext2D,
-  state: GameState
+  state: GameState,
+  reduced = false,
 ): void {
-  if (state.bossIntroTimer <= 0 || state.blessingChoices.length > 0) return;
-  const progress = 1 - state.bossIntroTimer / 1.35;
-  const barH = progress < 0.15 ? (progress / 0.15) * 78 : progress > 0.82 ? ((1 - progress) / 0.18) * 78 : 78;
-  const alpha = progress > 0.82 ? (1 - progress) / 0.18 : Math.min(1, progress * 6);
-
+  if (state.bossIntroTimer <= 0 || state.blessingChoices.length || state.mode !== 'playing' ||
+    state.dialogueQueue.length || state.journalOpen) return;
+  const boss = state.enemies.find(e => e.alive && e.kind === state.level.stageBossKind);
+  if (!boss) return;
+  const progress = 1 - state.bossIntroTimer / BOSS_INTRO_DURATION;
+  const alpha = reduced ? 1 : Math.max(0, Math.min(1, progress * 10, (1 - progress) * 10));
+  const offset = reduced ? 0 : (1 - alpha) ** 2;
+  const chapter = state.isBossRush ? state.bossRushWave : state.levelIndex;
+  const accent = ['#ffbb60', '#6ce4fd', '#f3afff', '#91f6ff', '#ff9660', '#ffe392'][chapter];
+  const [place, name] = state.bossIntroTitle.split(' · ');
   ctx.save();
-  const bar = Math.max(0, Math.round(barH));
-  ctx.fillStyle = '#10090e';
-  ctx.fillRect(0, 0, HD_WIDTH, bar);
-  ctx.fillRect(0, HD_HEIGHT - bar, HD_WIDTH, bar);
-  if (bar >= 4) {
-    ctx.fillStyle = '#362032';
-    ctx.fillRect(0, bar - 2, HD_WIDTH, 2);
-    ctx.fillRect(0, HD_HEIGHT - bar, HD_WIDTH, 2);
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = '#040e2285';
+  ctx.fillRect(0, 0, HD_WIDTH, HD_HEIGHT);
+  ctx.fillStyle = '#071529';
+  ctx.fillRect(0, 0, HD_WIDTH, 56);
+  ctx.fillRect(0, HD_HEIGHT - 56, HD_WIDTH, 56);
+  const shade = ctx.createLinearGradient(0, 0, HD_WIDTH, 0);
+  shade.addColorStop(0, '#091932c9'); shade.addColorStop(.26, '#0a243bf7');
+  shade.addColorStop(.69, '#0b172df7'); shade.addColorStop(1, '#05152dd4');
+  ctx.fillStyle = shade; ctx.fillRect(0, 213, HD_WIDTH, 284);
+  ctx.fillStyle = accent;
+  ctx.fillRect(0, 211, HD_WIDTH, 2); ctx.fillRect(0, 497, HD_WIDTH, 2);
+  ctx.save();
+  ctx.translate(339 - offset * 175, 353);
+  const halo = ctx.createRadialGradient(0, 0, 16, 0, 0, 202);
+  halo.addColorStop(0, accent + 'b3'); halo.addColorStop(1, accent + '00');
+  ctx.fillStyle = halo; ctx.fillRect(-202, -202, 404, 404);
+  ctx.strokeStyle = accent + '94'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.arc(0, 0, 171, 0, Math.PI * 2); ctx.stroke();
+  for (let i = 0; i < 32; i++) {
+    const a = i * Math.PI / 16 + (reduced ? 0 : progress * .16);
+    ctx.save(); ctx.rotate(a);
+    ctx.fillStyle = accent;
+    ctx.fillRect(166, -1, i % 4 ? 7 : 16, i % 4 ? 1 : 3);
+    ctx.restore();
   }
-
-  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-  ctx.fillStyle = 'rgba(26, 10, 18, 0.72)';
-  ctx.fillRect(0, 276, HD_WIDTH, 136);
-  ctx.fillStyle = '#983d55';
-  ctx.fillRect(0, 276, HD_WIDTH, 2);
-  ctx.fillRect(0, 410, HD_WIDTH, 2);
-  ctx.fillStyle = '#ff8d90';
-  ctx.fillRect(420, 276, 440, 2);
-  ctx.fillRect(420, 410, 440, 2);
-  drawPixelGem(ctx, 413, 344, 5, '#ec557c');
-  drawPixelGem(ctx, 867, 344, 5, '#ec557c');
-  drawPixelText(ctx, '强敌来袭', 640, 289, '#ff8599', 18, 'center', '#1c080c');
-  drawPixelText(ctx, state.bossIntroTitle, 640, 320, '#ffe873', 36, 'center', '#3b1018', 400, '#3b1018');
-  drawPixelText(ctx, state.bossIntroSubtitle, 640, 372, '#fff5d6', 17, 'center', '#1c080c', 420);
+  if (!drawBestiary(ctx, boss, 0, boss.kind === 'boss_lava_lizard' ? 99 : 130, 319, 1)) {
+    drawPixelGem(ctx, 0, 0, 25, accent);
+  }
+  ctx.restore();
+  ctx.translate(offset * 135, 0);
+  ctx.fillStyle = accent;
+  ctx.fillRect(589, 266, 4, 23);
+  drawPixelText(ctx, `0${chapter + 1}　${name ? place : '守护者'}`, 609, 264, accent, 21, 'left', '');
+  drawPixelText(ctx, name || place, 585, 308, '#fff4d8', 53, 'left', '#020e20', 600);
+  ctx.fillStyle = accent + '77'; ctx.fillRect(590, 388, 488, 1);
+  drawPixelText(ctx, state.bossIntroSubtitle, 589, 414, '#fff4d8', 23, 'left', '', 596);
+  drawPixelText(ctx, '跳跃、冲刺或攻击可立即迎战', 640, 680, '#f0e9d2', 16, 'center', '');
   ctx.restore();
 }
 

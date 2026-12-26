@@ -1,5 +1,7 @@
 import { drawJourney, drawVitals, plate } from './hud';
 import { drawActor, drawCompanion, drawHero, preloadActors } from './actors';
+import { drawCreature, preloadCreatures } from './creatures';
+import { drawTreasure } from './treasures';
 import { drawCounterHint, drawDuoWorld } from './duo';
 import { drawLandmark } from './landmarks';
 import { drawLedge, drawTerrain } from './terrain';
@@ -35,7 +37,6 @@ import {
   drawItemWell,
   drawPixelGlow,
   drawPixelLine,
-  drawPixelMeter,
   drawPixelRibbonTrail,
   drawPixelSlashArc,
   drawPixelText,
@@ -147,6 +148,8 @@ export class GameRenderer {
   private atlas: SpriteAtlas;
   private minimapTerrain?: { tiles: GameState['tiles']; canvas: HTMLCanvasElement };
   private trackedPlayer: GameState['player'] | null = null;
+  private loadedLevel?: GameState['level'];
+  private loadedWave = -1;
   private footfall = {
     time: 0, x: 0, y: 0, vy: 0, grounded: false,
     burstTime: -Infinity, burstX: 0, burstY: 0, landed: false, strength: 0,
@@ -164,6 +167,11 @@ export class GameRenderer {
 
   public render(ctx: CanvasRenderingContext2D, state: GameState, touchMode = false): void {
     this.interactiveButtons = [];
+    if (state.level !== this.loadedLevel || state.bossRushWave !== this.loadedWave) {
+      preloadCreatures(state);
+      this.loadedLevel = state.level;
+      this.loadedWave = state.bossRushWave;
+    }
 
     this.trackPlayerFootfall(state);
     const palette = BIOME_PALETTES[state.level.biome];
@@ -218,7 +226,7 @@ export class GameRenderer {
     this.drawXiaoJing(ctx, state, camX, camY, t);
 
     this.drawFootfall(ctx, state, camX, camY);
-    if (!state.dialogueQueue.length) drawDuoWorld(ctx, state, camX, camY, this.reducedMotion);
+    drawDuoWorld(ctx, state, camX, camY, this.reducedMotion);
     if (state.cat.hugTimer <= 0) this.drawCatJett(ctx, state, camX, camY, t);
     this.drawDandan(ctx, state, camX, camY);
     if (state.cat.hugTimer > 0) this.drawCatJett(ctx, state, camX, camY, t);
@@ -284,7 +292,7 @@ export class GameRenderer {
       if (!state.isHomestead) this.drawComboCounterHD(ctx, state, t);
     }
     if (inWorld && !this.reducedMotion) drawUltimateCutinHD(ctx, this.atlas, state);
-    drawBossIntroLetterboxHD(ctx, state);
+    drawBossIntroLetterboxHD(ctx, state, this.reducedMotion);
     if (state.blessingChoices.length > 0 && state.mode === 'playing') {
       drawBlessingDraftModalHD(ctx, state, this.interactiveButtons);
     }
@@ -621,6 +629,8 @@ export class GameRenderer {
       if (sx < -24 || sx > WORLD_VIEW_W + 24) continue;
 
       drawContactShadow(ctx, sx + b.w / 2, sy + b.h, b.w + 2);
+      if (b.kind !== 'crystal' && drawTreasure(ctx, b.kind === 'pumpkin_box' ? 'pumpkin' : b.kind,
+        sx + b.w / 2, sy + b.h, b.h + 1)) continue;
       if (b.kind === 'crystal') {
         const shimmer = Math.sin(t * 4 + b.x);
         drawPixelGlow(ctx, sx + 8, sy + 7, 12, 'aqua', 0.21 + shimmer * 0.07);
@@ -679,18 +689,21 @@ export class GameRenderer {
       if (x < -40 || x > WORLD_VIEW_W + 40) continue;
 
       drawContactShadow(ctx, x + 10, y + 1, 25);
-      ctx.fillStyle = '#5c534d';
-      ctx.fillRect(x - 1, y - 4, 22, 4);
-      ctx.fillStyle = '#8f847c';
-      ctx.fillRect(x + 1, y - 4, 4, 2);
-      ctx.fillRect(x + 8, y - 3, 4, 2);
-      ctx.fillRect(x + 15, y - 4, 4, 2);
-      ctx.fillStyle = '#472515';
-      ctx.fillRect(x + 2, y - 8, 16, 5);
-      ctx.fillStyle = '#8f522a';
-      ctx.fillRect(x + 4, y - 7, 12, 3);
-      drawRivet(ctx, x + 2, y - 6, '#b8a096');
-      drawRivet(ctx, x + 16, y - 6, '#b8a096');
+      const fire = drawTreasure(ctx, cp.lit ? 'fire' : 'embers', x + 10, y, cp.lit ? 23 : 15);
+      if (!fire) {
+        ctx.fillStyle = '#5c534d';
+        ctx.fillRect(x - 1, y - 4, 22, 4);
+        ctx.fillStyle = '#8f847c';
+        ctx.fillRect(x + 1, y - 4, 4, 2);
+        ctx.fillRect(x + 8, y - 3, 4, 2);
+        ctx.fillRect(x + 15, y - 4, 4, 2);
+        ctx.fillStyle = '#472515';
+        ctx.fillRect(x + 2, y - 8, 16, 5);
+        ctx.fillStyle = '#8f522a';
+        ctx.fillRect(x + 4, y - 7, 12, 3);
+        drawRivet(ctx, x + 2, y - 6, '#b8a096');
+        drawRivet(ctx, x + 16, y - 6, '#b8a096');
+      }
 
       ctx.fillStyle = '#483234';
       ctx.fillRect(x + 19, y - 26, 2, 22);
@@ -709,12 +722,14 @@ export class GameRenderer {
         const cx = x + 10;
         const cy = y - 12;
         drawPixelGlow(ctx, cx, cy, 28 + f, 'honey', 0.34);
-        ctx.fillStyle = '#eb5e28';
-        ctx.fillRect(x + 4, y - 16 + f, 12, 10 - f);
-        ctx.fillStyle = '#ffb703';
-        ctx.fillRect(x + 6, y - 20 - f, 8, 13 + f);
-        ctx.fillStyle = '#fff5b8';
-        ctx.fillRect(x + 8, y - 13, 4, 5);
+        if (!fire) {
+          ctx.fillStyle = '#eb5e28';
+          ctx.fillRect(x + 4, y - 16 + f, 12, 10 - f);
+          ctx.fillStyle = '#ffb703';
+          ctx.fillRect(x + 6, y - 20 - f, 8, 13 + f);
+          ctx.fillStyle = '#fff5b8';
+          ctx.fillRect(x + 8, y - 13, 4, 5);
+        }
         const emberY = Math.round((t * 20) % 18);
         ctx.fillStyle = '#ffe585';
         ctx.fillRect(x + 6 + Math.round(Math.sin(t * 5) * 4), y - 18 - emberY, 2, 2);
@@ -845,7 +860,7 @@ export class GameRenderer {
       if (sx < -24 || sx > WORLD_VIEW_W + 24) continue;
       const pulse = Math.sin(t * 5 + totem.x);
       drawPixelGlow(ctx, sx + 8, sy + 8, 15, 'honey', 0.29 + pulse * 0.08);
-      drawBakedSprite(ctx, this.atlas.totem, sx, sy, 1, false);
+      if (!drawTreasure(ctx, 'totem', sx + 8, sy + 16, 17)) drawBakedSprite(ctx, this.atlas.totem, sx, sy, 1, false);
       if (pulse > 0.25) drawGlint(ctx, sx + 12, sy + 3, pulse > 0.7 ? 2 : 1, '#f7c867');
     }
   }
@@ -865,6 +880,7 @@ export class GameRenderer {
       if (locked) {
         const y = Math.round(clue.y - camY + 4);
         drawContactShadow(ctx, sx + 8, y + 12, 18);
+        if (drawLandmark(ctx, 'chest', sx, y + 12, t)) continue;
         ctx.fillStyle = '#4a2e25';
         ctx.fillRect(sx, y + 1, 16, 10);
         ctx.fillRect(sx + 2, y - 1, 12, 3);
@@ -907,7 +923,7 @@ export class GameRenderer {
         drawPixelGlow(ctx, sx + 7, sy + 7, 13, m.kind === 'golden' ? 'honey' : 'aqua', pulse);
       }
       drawContactShadow(ctx, sx + 7, Math.round(m.y - camY) + 14, 12);
-      drawBakedSprite(ctx, this.atlas.mushrooms[m.kind], sx, sy, 1, false);
+      if (!drawTreasure(ctx, m.kind, sx + 7, sy + 14, 14)) drawBakedSprite(ctx, this.atlas.mushrooms[m.kind], sx, sy, 1, false);
     }
   }
 
@@ -1351,7 +1367,7 @@ export class GameRenderer {
     const sqY = e.squashTimer > 0 ? 2 : e.onGround && Math.abs(e.vx) > 25
       ? -Math.abs(Math.round(Math.sin(e.animTime * 13))) : 0;
 
-    switch (e.kind) {
+    if (!drawCreature(ctx, e, sx, sy, flash, this.reducedMotion ? 0 : t)) switch (e.kind) {
       case 'slime_green':
       case 'slime_blue':
       case 'lava_slime': {
@@ -1420,6 +1436,7 @@ export class GameRenderer {
       }
     }
 
+    if (flash) return;
     // Hammer Stun Dizzy Stars!
     if (e.stunTimer > 0) {
       for (let i = 0; i < 3; i++) {
@@ -1435,7 +1452,7 @@ export class GameRenderer {
     if (!isBossKind(e.kind) && e.hp < e.maxHp) {
       const bw = 16;
       const bx = sx + Math.floor((e.w - bw) / 2);
-      const by = sy - 5;
+      const by = sy - 9;
       ctx.fillStyle = '#331a12';
       ctx.fillRect(bx - 1, by - 1, bw + 2, 4);
       ctx.fillStyle = '#703429';
@@ -1496,6 +1513,7 @@ export class GameRenderer {
         ctx.fillStyle = '#ffe566';
         ctx.fillRect(px - 3, py - 4, 6, 5);
       } else if (proj.kind === 'enemy_pumpkin') {
+        if (drawTreasure(ctx, 'pumpkin', px, py + 6, 13)) continue;
         ctx.fillStyle = '#471e0d';
         ctx.fillRect(px - 5, py - 5, 10, 10);
         ctx.fillStyle = '#ff7b24';
@@ -1963,16 +1981,25 @@ export class GameRenderer {
         text = '落地了 · 现在反击';
       }
     }
+    const pos = this.toScreen(boss.x + boss.w / 2, boss.y - 16, camX, camY);
+    const offscreen = pos.x < 0 || pos.x > HD_WIDTH;
+    if (offscreen) {
+      const hint = text || '守护者';
+      text = pos.x < 0 ? `◀ ${hint}` : `${hint} ▶`;
+    }
     if (!text) return;
-
-    const pos = this.toScreen(boss.x + boss.w / 2, boss.y - 15, camX, camY);
-    if (pos.x < 0 || pos.x > HD_WIDTH) return;
-    const aboveHudEdge = pos.y - 35 < 150;
-    const targetX = aboveHudEdge ? pos.x + (pos.x < HD_WIDTH / 2 ? 146 : -146) : pos.x;
-    const x = Math.max(102, Math.min(HD_WIDTH - 102, targetX));
-    const top = Math.max(150, pos.y - 35);
-    drawStardewPanel(ctx, x - 94, top, 188, 32, background);
-    drawPixelText(ctx, text, x, top + 8, ink, 16, 'center', '');
+    const x = Math.max(142, Math.min(HD_WIDTH - 142, pos.x));
+    const hero = this.toScreen(state.player.x + 7, state.player.y, camX, camY);
+    const overlaps = Math.abs(x - hero.x) < 161 && Math.abs(pos.y - 25 - hero.y) < 88;
+    const aboveHudEdge = pos.y < 168 || overlaps;
+    const targetX = aboveHudEdge ? 640 : x;
+    const top = aboveHudEdge ? state.isBossRush ? 127 : 96 : Math.min(571, pos.y - 44);
+    const danger = boss.state === 'telegraph' || boss.state === 'jump' || boss.state === 'wave_windup';
+    const edge = danger ? '#ff987c' : background;
+    plate(ctx, targetX - 129, top, 258, 39, edge, danger ? '#401b2cf2' : '#102439f0');
+    ctx.fillStyle = ink; ctx.fillRect(targetX - 117, top + 10, 4, 18);
+    ctx.fillStyle = edge; ctx.fillRect(targetX - 117, top + 9, 3, 18);
+    drawPixelText(ctx, text, targetX + 5, top + 8, '#fff4d8', 18, 'center', '', 218);
   }
 
   private drawFloatingTextsHD(
@@ -2031,25 +2058,15 @@ export class GameRenderer {
     const count = state.player.comboCount;
     if (count < 2) return;
     const hot = count >= 6;
-    const y = 140 + (hot ? Math.round(Math.sin(t * 14) * 2) : 0);
-    const x = HD_WIDTH - 208;
-    drawStardewPanel(ctx, x, y, 192, 46, hot ? '#ffe89c' : '#f6e4bc');
-    if (hot) drawPixelGlow(ctx, x + 96, y + 17, 38, 'honey', 0.28);
-    drawGlint(ctx, x + 16, y + 19, hot ? 4 : 2, hot ? '#df7d32' : '#b57b48');
-    drawGlint(ctx, x + 175, y + 19, hot ? 4 : 2, hot ? '#df7d32' : '#b57b48');
-    drawPixelText(
-      ctx,
-      `COMBO ×${count}!`,
-      x + 96,
-      y + 7,
-      hot ? '#b52f20' : '#8c3c14',
-      21,
-      'center',
-      '#fff5cc',
-      142
-    );
-    drawPixelMeter(ctx, x + 12, y + 32, 168, 8, state.player.comboDecayTimer / COMBO_COUNTER_DECAY,
-      hot ? '#be402b' : '#c58237', '#ffde83');
+    const y = this.compactMap || state.isBossRush ? 101 : 186;
+    const x = 1040;
+    const edge = hot ? '#ffbf69' : '#b7e6e7';
+    plate(ctx, x, y, 156, 46, edge);
+    if (hot && !this.reducedMotion) drawPixelGlow(ctx, x + 100, y + 20, 24, 'honey', .18 + .06 * Math.sin(t * 7));
+    drawPixelText(ctx, '连击', x + 15, y + 10, '#e9f6f2', 16, 'left', '');
+    drawPixelText(ctx, `×${count}`, x + 140, y + 4, edge, 23, 'right', '', 74);
+    ctx.fillStyle = '#394b5e'; ctx.fillRect(x + 15, y + 34, 125, 4);
+    ctx.fillStyle = edge; ctx.fillRect(x + 15, y + 34, 125 * state.player.comboDecayTimer / COMBO_COUNTER_DECAY, 4);
   }
 
   private bakeMinimapTerrain(

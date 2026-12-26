@@ -34,6 +34,7 @@ export const COMBO_COUNTER_DECAY = 3.8;
 export const PLAYER_INVULN_TIME = 1.1;
 export const MAX_MUSHROOM_POUCH = 3;
 export const BUFF_DURATION = 10;
+export const BOSS_INTRO_DURATION = 1.85;
 
 export type Facing = 1 | -1;
 

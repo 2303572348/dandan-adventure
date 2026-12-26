@@ -1,8 +1,31 @@
 import { describe, expect, it } from 'vitest';
 import { catPose, playerPose } from '../src/art/actors';
 import { createGameState } from '../src/game/gameEngine';
+import { createEnemy } from '../src/game/enemies';
+import { creaturePose } from '../src/art/creatures';
 
 describe('人物动作和招式', () => {
+  it('稻草人和船长只在真正卸甲时露出破绽', () => {
+    const straw = createEnemy(1, { kind: 'boss_scarecrow', tileX: 0, tileY: 0 });
+    const crab = createEnemy(2, { kind: 'boss_crab', tileX: 0, tileY: 0 });
+    for (const phase of ['patrol','telegraph','charge','recover','staggered'] as const) {
+      straw.state = crab.state = phase;
+      expect(creaturePose(straw) === 3).toBe(phase === 'recover');
+      expect(creaturePose(crab) === 7).toBe(phase === 'staggered');
+    }
+  });
+  it('三形态都有独立的待机、蓄力与冲击图帧', () => {
+    const king = createEnemy(1, { kind: 'boss_slime', tileX: 0, tileY: 0 });
+    const seen = new Set<number>();
+    for (const phase of [1,2,3] as const) {
+      king.phase = phase;
+      for (const state of ['patrol','telegraph','jump'] as const) {
+        king.state = state;
+        seen.add(creaturePose(king));
+      }
+    }
+    expect(seen.size).toBe(9);
+  });
   it('着地、反击、吃蘑菇和空中下劈的姿势互相独立', () => {
     const { player: p } = createGameState(0, 'playing', undefined, false);
     p.onGround = true;

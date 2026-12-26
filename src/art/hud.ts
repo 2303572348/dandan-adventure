@@ -5,6 +5,7 @@ import { chimeCount } from '../game/windChimes';
 import { DASH_COOLDOWN, TILE_SIZE, type GameState } from '../game/types';
 import { drawPixelText } from './pixelRenderer';
 import { drawActor } from './actors';
+import { drawHeart, drawTreasure } from './treasures';
 import type { SpriteAtlas } from './sprites';
 
 const ivory = '#fff7dc';
@@ -51,12 +52,13 @@ function inventory(ctx: Ctx, atlas: SpriteAtlas, s: GameState, touch: boolean) {
     if (!touch) drawPixelText(ctx, 'Q', 192, y + 28, ivory, 11);
   }
   ctx.fillStyle = '#e8e4c04a'; ctx.fillRect(w - 50, y + 8, 1, 34);
-  ctx.drawImage(atlas.mushrooms.red.normal, w - 40, y + 12, 27, 27);
+  if (!drawTreasure(ctx, 'red', w - 27, y + 38, 25)) ctx.drawImage(atlas.mushrooms.red.normal, w - 40, y + 12, 27, 27);
   drawPixelText(ctx, `×${p.pouch.length}`, w - 9, y + 13, ivory, 17, 'left', '');
   let x = 36 + w;
   if (p.hasTotem) {
     plate(ctx, x, y, 50, 50, gold);
-    ctx.drawImage(atlas.totem.normal, x + 9, y + 8, 32, 34); x += 60;
+    if (!drawTreasure(ctx, 'totem', x + 25, y + 42, 34)) ctx.drawImage(atlas.totem.normal, x + 9, y + 8, 32, 34);
+    x += 60;
   }
   for (const [time, name, color] of [[p.speedBuffTimer, '疾风', mint], [p.attackSpeedBuffTimer, '狂攻', gold]] as const) {
     if (time <= 0) continue;
@@ -88,7 +90,7 @@ export function drawVitals(ctx: Ctx, atlas: SpriteAtlas, state: GameState, touch
   for (let i = 0; i < n; i++) {
     const hp = p.hp - i * 2;
     const heart = hp >= 2 ? atlas.ui.heartFull : hp > 0 ? atlas.ui.heartHalf : atlas.ui.heartEmpty;
-    ctx.drawImage(heart.normal, 111 + i * spacing, 35, 26, 24);
+    if (!drawHeart(ctx, 111 + i * spacing, 35, hp)) ctx.drawImage(heart.normal, 111 + i * spacing, 35, 26, 24);
   }
   const dash = p.onGround || p.canAirDash ? 1 - p.dashCooldown / (DASH_COOLDOWN * (hasBlessing(state, 'swift_breeze') ? .7 : 1)) : 0;
   drawPixelText(ctx, ready ? (touch ? '奥义' : '奥义 R') : '羁绊', 111, 68, ready ? gold : ivory, 15, 'left', '');
@@ -96,7 +98,7 @@ export function drawVitals(ctx: Ctx, atlas: SpriteAtlas, state: GameState, touch
   gauge(ctx, 112, 60, 185, 3, dash, '#87cbff');
   if (!state.practice) {
     plate(ctx, 332, 22, 102, 40);
-    ctx.drawImage(atlas.ui.coin.normal, 344, 31, 21, 22);
+    if (!drawTreasure(ctx, 'coin', 355, 54, 23)) ctx.drawImage(atlas.ui.coin.normal, 344, 31, 21, 22);
     drawPixelText(ctx, `${p.coins}`, 419, 30, gold, 18, 'right', '', 49);
   }
   if (!state.isHomestead) inventory(ctx, atlas, state, touch);

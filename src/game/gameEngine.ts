@@ -64,6 +64,7 @@ import {
 import {
   AdventureCheckpoint,
   ATTACK_BUFFER_TIME,
+  BOSS_INTRO_DURATION,
   CheckpointCampfire,
   COYOTE_TIME,
   DASH_BUFFER_TIME,
@@ -1402,6 +1403,7 @@ function updateCamera(state: GameState, dt: number): void {
   const maxCamY = Math.max(0, worldH - WORLD_VIEW_H);
 
   let targetX: number;
+  let targetY = player.y - WORLD_VIEW_H * .62;
   if (state.bossTriggered && level.bossArenaStartTileX) {
     const arenaStartPx = level.bossArenaStartTileX * TILE_SIZE;
     const center = player.x + player.w / 2;
@@ -1411,12 +1413,22 @@ function updateCamera(state: GameState, dt: number): void {
     const limit = WORLD_VIEW_W * .32;
     targetX = Math.min(maxCamX, Math.max(arenaStartPx,
       center + Math.max(-limit, Math.min(limit, lead)) - WORLD_VIEW_W / 2));
+    if (boss) {
+      // Air vents and double jumps can carry the hero well above a grounded
+      // boss. Keep the floor inside the frame without hiding the hero in the HUD.
+      const floor = Math.max(boss.homeY + boss.h, boss.y + boss.h, player.y + player.h);
+      const high = Math.min(player.y, boss.y);
+      const seeFloor = floor - WORLD_VIEW_H + 39;
+      const seeHeads = high - 42;
+      targetY = Math.max(seeFloor, Math.min(seeHeads, targetY));
+      if (seeFloor > seeHeads) targetY = Math.min(seeFloor, player.y - 24);
+    }
   } else {
     targetX = player.x + player.w * 0.5 + player.facing * 26 - WORLD_VIEW_W * 0.44;
     targetX = Math.max(0, Math.min(maxCamX, targetX));
   }
 
-  const targetY = Math.max(0, Math.min(maxCamY, player.y - WORLD_VIEW_H * 0.62));
+  targetY = Math.max(0, Math.min(maxCamY, targetY));
   state.cameraX += (targetX - state.cameraX) * Math.min(1, dt * 7.2);
   state.cameraY += (targetY - state.cameraY) * Math.min(1, dt * 6.5);
 }
@@ -1462,7 +1474,7 @@ function stepDialogue(
         } else if (action === 'start_boss') {
           state.sealUnlocked = true;
           state.bossTriggered = true;
-          state.bossIntroTimer = 1.35;
+          state.bossIntroTimer = BOSS_INTRO_DURATION;
           state.bossIntroTitle = state.level.bossTitle ?? '暗影皇座 · 三形态史莱姆王';
           state.bossIntroSubtitle = state.level.bossSubtitle ?? '绿冠 → 紫晶荆棘 → 浮空星冠领主！';
           state.player.x = (state.level.bossArenaStartTileX ?? 192) * TILE_SIZE + 28;
@@ -1742,7 +1754,7 @@ export function stepGame(
     );
     if (aliveStageBoss) {
       state.bossTriggered = true;
-      state.bossIntroTimer = 1.35;
+      state.bossIntroTimer = BOSS_INTRO_DURATION;
       state.bossIntroTitle = state.level.bossTitle ?? '关底王者登场！';
       state.bossIntroSubtitle = state.level.bossSubtitle ?? '全力迎战！';
       audio.bossIntro = true;
