@@ -1,44 +1,27 @@
-import {
-  GameRenderer,
-  TITLE_BOSSRUSH_BTN,
-  TITLE_HOMESTEAD_BTN,
-  TITLE_LEVEL_CARDS,
-  TITLE_START_BTN,
-} from './art/renderer';
+import { GameRenderer } from './art/renderer';
 import { SoundEngine } from './audio/soundEngine';
 import { applyBlessingChoice } from './game/blessings';
 import { isBossKind } from './game/combat';
 import {
-  createGameState,
-  createTitleState,
-  enterHomestead,
-  extractProgress,
-  pauseOnFocusLoss,
-  startBossRush,
-  startNewGame,
-  startSelectedTitleLevel,
-  stepGame,
+  createTitleState, enterHomestead, extractProgress, pauseOnFocusLoss, startBossPractice,
+  startBossRush, startNewGame, startSelectedTitleLevel, stepGame,
 } from './game/gameEngine';
 import { handleHomesteadButton } from './game/homestead';
-import {
-  loadScreenShakeEnabled,
-  persistScreenShakeEnabled,
-  setStorageFailureHandler,
-  type StorageFailure,
-} from './game/saveSystem';
-import { GameAudioEvents, HD_HEIGHT, HD_WIDTH, Rect } from './game/types';
+import { loadScreenShakeEnabled, persistScreenShakeEnabled, setStorageFailureHandler, type StorageFailure } from './game/saveSystem';
+import { GameAudioEvents, HD_HEIGHT, HD_WIDTH, type GameState, type InputSnapshot } from './game/types';
 import { InputManager } from './input/inputManager';
 import { TouchControlsController } from './input/touchControls';
+import { GameMenu } from './ui/menu';
+import { readPreferences, savePreferences } from './ui/preferences';
+import { SimulationClock } from './game/simulationClock';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
-const ctx = canvas.getContext('2d')!;
-const controlsBar = document.getElementById('controls-bar');
-const soundBtn = document.getElementById('sound-toggle') as HTMLButtonElement | null;
-const fsBtn = document.getElementById('fullscreen-toggle') as HTMLButtonElement | null;
-const mobileBtn = document.getElementById('mobile-toggle') as HTMLButtonElement | null;
-const mobMuteBtn = document.getElementById('btn-mob-mute') as HTMLButtonElement | null;
+const ctx = canvas.getContext('2d', { alpha: false })!;
+const mobMuteBtn = document.getElementById('btn-mob-mute');
 const shakeButtons = [document.getElementById('shake-toggle'), document.getElementById('btn-mob-shake')];
 const storageNotice = document.getElementById('storage-notice');
+const pauseButton = document.getElementById('pause-toggle');
+const menuElement = document.getElementById('game-menu');
 
 const STORAGE_MESSAGES: Record<StorageFailure, string> = {
   'save-read': '存档读取失败，请检查浏览器的存储权限。本次进度仅在当前页面有效。',
@@ -50,28 +33,30 @@ const STORAGE_MESSAGES: Record<StorageFailure, string> = {
 };
 const lastStorageNotice = new Map<StorageFailure, number>();
 let hideStorageNotice: ReturnType<typeof setTimeout> | undefined;
-
-setStorageFailureHandler((failure) => {
+function notice(message: string): void {
   if (!storageNotice) return;
+  clearTimeout(hideStorageNotice);
+  storageNotice.textContent = message;
+  hideStorageNotice = setTimeout(() => { storageNotice.textContent = ''; }, 7_000);
+}
+setStorageFailureHandler((failure) => {
   const now = performance.now();
   if (now - (lastStorageNotice.get(failure) ?? -Infinity) < 12_000) return;
   lastStorageNotice.set(failure, now);
-  clearTimeout(hideStorageNotice);
-  storageNotice.textContent = STORAGE_MESSAGES[failure];
-  hideStorageNotice = setTimeout(() => { storageNotice.textContent = ''; }, 7_000);
+  notice(STORAGE_MESSAGES[failure]);
 });
-
-let currentDpr = 1;
-
-function pointInRect(x: number, y: number, r: Rect): boolean {
-  return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
-}
 
 const input = new InputManager(canvas);
 const sound = new SoundEngine();
 const renderer = new GameRenderer();
+const prefs = readPreferences();
+const simulation = new SimulationClock();
 renderer.screenShakeEnabled = loadScreenShakeEnabled();
+renderer.nativeMenu = !!menuElement;
 const state = createTitleState();
+let currentDpr = 1;
+let menu: GameMenu | undefined;
+let dirty = true;
 
 function updateShakeButtons(): void {
   const enabled = renderer.screenShakeEnabled;
@@ -81,242 +66,176 @@ function updateShakeButtons(): void {
     button.setAttribute('aria-pressed', String(enabled));
   }
 }
-
-for (const button of shakeButtons) {
-  button?.addEventListener('click', () => {
-    renderer.screenShakeEnabled = !renderer.screenShakeEnabled;
-    updateShakeButtons();
-    persistScreenShakeEnabled(renderer.screenShakeEnabled);
-  });
+function toggleShake(): void {
+  renderer.screenShakeEnabled = !renderer.screenShakeEnabled;
+  updateShakeButtons();
+  persistScreenShakeEnabled(renderer.screenShakeEnabled);
 }
+for (const button of shakeButtons) button?.addEventListener('click', toggleShake);
 updateShakeButtons();
 
-function updateSoundButtonLabel(): void {
-  const muted = sound.isMuted();
-  if (soundBtn) {
-    soundBtn.textContent = muted ? '♪ 音乐: 关 (M)' : '♪ 音乐: 开 (M)';
-    soundBtn.classList.toggle('muted', muted);
-  }
-  if (mobMuteBtn) {
-    mobMuteBtn.textContent = muted ? '🔇' : '♪';
-  }
+function applySettings(write = true) {
+  if (write && !savePreferences(prefs)) notice('设置已生效，浏览器未能记住本次更改。');
+  sound.configure?.(prefs.muted, prefs.music, prefs.effects);
+  if (mobMuteBtn) mobMuteBtn.textContent = prefs.muted ? '静音' : '♪';
+  document.body.classList.toggle('reduce-motion', prefs.reducedMotion);
+  renderer.compactMap = prefs.compactMap;
+  renderer.reducedMotion = prefs.reducedMotion;
+  menu?.syncToggles();
+  dirty = true;
 }
-
+applySettings(false);
+function toggleMute(): void {
+  sound.unlock();
+  prefs.muted = !prefs.muted;
+  applySettings();
+}
 function toggleFullscreen(): void {
-  if (!document.fullscreenElement) {
-    void document.documentElement.requestFullscreen?.().catch(() => {});
-  } else {
-    void document.exitFullscreen?.().catch(() => {});
-  }
+  const promise = document.fullscreenElement ? document.exitFullscreen?.() : document.documentElement.requestFullscreen?.();
+  if (promise) void promise.catch(() => notice('浏览器不允许全屏，可以尝试横屏游玩。'));
+  else notice('此浏览器不支持全屏，可以尝试横屏游玩。');
 }
-
-const touchControls = import.meta.env.VITE_ENABLE_MOBILE === 'true'
-  ? new TouchControlsController(
-      input,
-      () => sound.unlock(),
-      () => {
-        sound.unlock();
-        sound.toggleMute();
-        updateSoundButtonLabel();
-      },
-      toggleFullscreen
-    )
+const touchControls = import.meta.env.VITE_ENABLE_MOBILE !== 'false'
+  ? new TouchControlsController(input, () => sound.unlock(), toggleMute, toggleFullscreen)
   : null;
 
 function resetInputs(): void {
   touchControls?.resetInputs();
   input.clearInputs();
 }
-
 function handleFocusLoss(): void {
   resetInputs();
   pauseOnFocusLoss(state);
+  simulation.reset();
+  menu?.sync();
+  dirty = true;
 }
-
 window.addEventListener('blur', handleFocusLoss);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) handleFocusLoss();
+  sound.backgrounded?.(document.hidden);
+  simulation.reset();
 });
 
 function fitCanvasSize(): void {
-  const mobile = touchControls?.isEnabled() ?? false;
-  const isPortrait = window.innerHeight > window.innerWidth;
-  const padX = mobile ? (isPortrait ? 16 : 8) : 38;
-  // The desktop toolbar wraps on small windows. Leave space for all its rows,
-  // the frame, the shell padding and the gap between the frame and toolbar.
-  const padY = mobile ? (isPortrait ? 250 : 10) : Math.max(68, (controlsBar?.offsetHeight ?? 0) + 46);
-  const maxW = Math.max(mobile ? 300 : 1, window.innerWidth - padX);
-  const maxH = Math.max(mobile ? 180 : 1, window.innerHeight - padY);
-  const scale = Math.min(maxW / HD_WIDTH, maxH / HD_HEIGHT);
-  const cssW = Math.round(HD_WIDTH * scale);
-  const cssH = Math.round(HD_HEIGHT * scale);
-
-  currentDpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
-  canvas.width = Math.round(HD_WIDTH * currentDpr);
-  canvas.height = Math.round(HD_HEIGHT * currentDpr);
-  canvas.style.width = `${cssW}px`;
-  canvas.style.height = `${cssH}px`;
+  const portrait = !!touchControls?.isEnabled() && window.innerHeight > window.innerWidth;
+  const scale = Math.max(.01, Math.min(window.innerWidth / HD_WIDTH, (window.innerHeight - (portrait ? 246 : 0)) / HD_HEIGHT));
+  const width = Math.round(HD_WIDTH * scale);
+  const height = Math.round(HD_HEIGHT * scale);
+  // Keep UI legible without allocating 4x as many pixels on small phones.
+  currentDpr = Math.min(2, Math.max(1, Math.ceil(scale * (window.devicePixelRatio || 1) * 2) / 2));
+  if (canvas.width !== HD_WIDTH * currentDpr) canvas.width = HD_WIDTH * currentDpr;
+  if (canvas.height !== HD_HEIGHT * currentDpr) canvas.height = HD_HEIGHT * currentDpr;
+  canvas.style.width = `${width}px`;
+  canvas.style.height = `${height}px`;
+  dirty = true;
 }
-
 window.addEventListener('resize', fitCanvasSize);
 window.addEventListener('orientationchange', () => window.setTimeout(fitCanvasSize, 120));
-document.addEventListener('fullscreenchange', () => {
-  fitCanvasSize();
-  if (fsBtn) {
-    fsBtn.textContent = document.fullscreenElement ? '⛶ 退出全屏' : '⛶ 全屏';
-  }
-});
-
+document.addEventListener('fullscreenchange', fitCanvasSize);
+fitCanvasSize();
+void document.fonts?.ready.then(fitCanvasSize);
 const unlockAudio = () => sound.unlock();
-window.addEventListener('keydown', unlockAudio, { once: true });
-window.addEventListener('pointerdown', unlockAudio, { once: true });
+window.addEventListener('keydown', unlockAudio, { once: true, capture: true });
+window.addEventListener('pointerdown', unlockAudio, { once: true, capture: true });
+pauseButton?.addEventListener('click', () => { pauseButton.blur(); input.triggerVirtualTap('pause'); });
 
-soundBtn?.addEventListener('click', () => {
-  sound.unlock();
-  sound.toggleMute();
-  updateSoundButtonLabel();
-});
-
-if (mobileBtn && touchControls) {
-  mobileBtn.hidden = false;
-  mobileBtn.addEventListener('click', () => {
-    touchControls.toggleManual();
-    fitCanvasSize();
+function enter(next: GameState, events: GameAudioEvents = {}) {
+  resetInputs();
+  Object.assign(state, next);
+  sound.playEvents(events);
+  renderer.interactiveButtons = [];
+  simulation.reset();
+  dirty = true;
+}
+if (menuElement) {
+  menu = new GameMenu(menuElement, state, prefs, {
+    start: (index) => {
+      if (state.mode === 'title') {
+        state.selectedTitleLevel = index;
+        enter(startSelectedTitleLevel(state), { jump: true });
+      } else enter(startNewGame(index, true, extractProgress(state)), { jump: true });
+    },
+    home: () => enter(enterHomestead(extractProgress(state)), { jump: true }),
+    title: () => enter(createTitleState(extractProgress(state).saveData)),
+    resume: () => { resetInputs(); state.mode = 'playing'; simulation.reset(); dirty = true; },
+    rush: () => enter(startBossRush(extractProgress(state)), { bossIntro: true }),
+    practice: (wave) => enter(startBossPractice(wave, extractProgress(state)), { bossIntro: true }),
+    mute: toggleMute, fullscreen: toggleFullscreen, shake: () => renderer.screenShakeEnabled, toggleShake,
+    touch: () => touchControls?.isEnabled() ?? null,
+    toggleTouch: () => { resetInputs(); touchControls?.toggleManual(); fitCanvasSize(); },
+    tick: (confirm) => sound.uiTick(confirm), preferencesChanged: applySettings,
   });
 }
 
-fsBtn?.addEventListener('click', toggleFullscreen);
-fitCanvasSize();
-void document.fonts?.ready.then(fitCanvasSize);
-
-let lastTime = performance.now();
-
-function frame(now: number): void {
-  const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
-  lastTime = now;
-
-  if (input.consumeMuteToggle()) {
-    sound.unlock();
-    sound.toggleMute();
-    updateSoundButtonLabel();
-  }
-
+function routeClick(snapshot: InputSnapshot, uiAudio: GameAudioEvents) {
   const click = input.consumeClick();
-  const snapshot = input.poll();
-  const uiAudio: GameAudioEvents = {};
-
-  // Mobile tap anywhere to close Journal smoothly!
-  if (click && state.journalOpen) {
-    state.journalOpen = false;
-    snapshot.confirmPressed = false;
-    snapshot.attackPressed = false;
+  if (!click) return;
+  if (state.journalOpen) {
+    snapshot.journalPressed = true;
+    snapshot.confirmPressed = snapshot.attackPressed = false;
+    return;
   }
-
-  // Click / Tap handling for dynamic HD UI buttons
-  let consumedByUi = false;
-  if (click) {
-    // Clicking the canvas to refocus must not dismiss the pause screen.
-    if (state.mode === 'paused') snapshot.confirmPressed = false;
-    for (let i = renderer.interactiveButtons.length - 1; i >= 0; i--) {
-      const btn = renderer.interactiveButtons[i];
-      if (!pointInRect(click.x, click.y, btn.rect)) continue;
-
-      consumedByUi = true;
-      snapshot.confirmPressed = false;
-      snapshot.attackPressed = false;
-
-      if (btn.id.startsWith('blessing:')) {
-        const idx = Number(btn.id.slice('blessing:'.length));
-        applyBlessingChoice(state, idx, uiAudio);
-      } else if (btn.id === 'go_homestead') {
-        snapshot.homesteadPressed = true;
-      } else if (btn.id === 'resume_game' || btn.id === 'confirm_transition') {
-        snapshot.confirmPressed = true;
-      } else if (btn.id === 'restart_stage') {
-        snapshot.restartPressed = true;
-      } else if (state.homesteadModal !== null) {
-        const res = handleHomesteadButton(state, btn.id, uiAudio);
-        if (res.type === 'launch_stage') {
-          const fresh = startNewGame(res.stageIndex, true, extractProgress(state));
-          Object.assign(state, fresh);
-          uiAudio.jump = true;
-        } else if (res.type === 'start_boss_rush') {
-          const fresh = startBossRush(extractProgress(state), uiAudio);
-          Object.assign(state, fresh);
-        }
-      }
-      break;
-    }
+  // A tap on the backdrop never chooses an option by mistake.
+  if (state.mode !== 'playing' || state.homesteadModal || state.blessingChoices.length) {
+    snapshot.confirmPressed = snapshot.attackPressed = false;
   }
-
-  // Clickable / Tappable Title Screen Stage Cards & Mode Buttons!
-  if (!consumedByUi && state.mode === 'title' && click) {
-    let clickedCard = false;
-    for (let i = 0; i < TITLE_LEVEL_CARDS.length; i++) {
-      if (pointInRect(click.x, click.y, TITLE_LEVEL_CARDS[i])) {
-        const carry = extractProgress(state);
-        const preview = createGameState(i, 'title', carry, false);
-        Object.assign(state, preview);
-        snapshot.confirmPressed = false;
-        snapshot.attackPressed = false;
-        clickedCard = true;
-        break;
-      }
+  for (let i = renderer.interactiveButtons.length - 1; i >= 0; i--) {
+    const { id, rect: r } = renderer.interactiveButtons[i];
+    if (click.x < r.x || click.x > r.x + r.w || click.y < r.y || click.y > r.y + r.h) continue;
+    snapshot.confirmPressed = snapshot.attackPressed = false;
+    if (id.startsWith('blessing:')) applyBlessingChoice(state, Number(id.slice(9)), uiAudio);
+    else if (id === 'go_homestead') snapshot.homesteadPressed = true;
+    else if (id === 'resume_game' || id === 'confirm_transition') snapshot.confirmPressed = true;
+    else if (id === 'restart_stage') snapshot.restartPressed = true;
+    else if (state.homesteadModal !== null) {
+      const result = handleHomesteadButton(state, id, uiAudio);
+      if (result.type === 'launch_stage') {
+        enter(startNewGame(result.stageIndex, true, extractProgress(state)));
+        uiAudio.jump = true;
+      } else if (result.type === 'start_boss_rush') enter(startBossRush(extractProgress(state), uiAudio));
     }
-    if (!clickedCard && pointInRect(click.x, click.y, TITLE_START_BTN)) {
-      const fresh = startSelectedTitleLevel(state);
-      Object.assign(state, fresh);
-      snapshot.confirmPressed = false;
-      snapshot.attackPressed = false;
-      uiAudio.jump = true;
-    } else if (!clickedCard && pointInRect(click.x, click.y, TITLE_HOMESTEAD_BTN)) {
-      const fresh = enterHomestead(extractProgress(state));
-      Object.assign(state, fresh);
-      snapshot.confirmPressed = false;
-      snapshot.attackPressed = false;
-      uiAudio.jump = true;
-    } else if (!clickedCard && pointInRect(click.x, click.y, TITLE_BOSSRUSH_BTN)) {
-      const fresh = startBossRush(extractProgress(state), uiAudio);
-      Object.assign(state, fresh);
-      snapshot.confirmPressed = false;
-      snapshot.attackPressed = false;
-    }
-  } else if (state.mode === 'title' && snapshot.selectLevelIndex !== null) {
-    if (snapshot.selectLevelIndex !== state.selectedTitleLevel) {
-      const carry = extractProgress(state);
-      const preview = createGameState(snapshot.selectLevelIndex, 'title', carry, false);
-      Object.assign(state, preview);
-    }
+    break;
   }
-
-  const returningFromDefeat = state.mode === 'gameover' && snapshot.homesteadPressed;
-  const audioEvents = stepGame(state, snapshot, dt);
-  if (returningFromDefeat) resetInputs();
-  sound.playEvents({ ...uiAudio, ...audioEvents });
-
-  // Sync mobile multi-touch virtual gamepad visibility & Bond Ultimate pulse glow!
-  touchControls?.syncWithState(state);
-
-  const activeBoss = state.enemies.find(
-    (e) => e.alive && isBossKind(e.kind)
-  );
-  const bossPhase: 0 | 1 | 2 | 3 =
-    state.bossTriggered && activeBoss ? activeBoss.phase : 0;
-  sound.updateBgm(
-    dt,
-    state.level.biome,
-    state.mode,
-    bossPhase,
-    state.isHomestead,
-    state.saveData.jukeboxTrack
-  );
-
-  ctx.save();
-  ctx.setTransform(currentDpr, 0, 0, currentDpr, 0, 0);
-  renderer.render(ctx, state, touchControls?.isEnabled() ?? false);
-  ctx.restore();
-
-  requestAnimationFrame(frame);
 }
 
+let wasTouch = touchControls?.isEnabled();
+function tick(dt: number): void {
+  if (input.consumeMuteToggle()) toggleMute();
+  if (!menu?.visible) {
+    const snapshot = input.poll();
+    const events: GameAudioEvents = {};
+    const defendingMenu = !!state.dialogueQueue.length || state.journalOpen || state.blessingChoices.length > 0 || state.homesteadModal !== null;
+    if (prefs.quickText && state.dialogueQueue.length) state.dialogueCharCount = state.dialogueQueue[0].text.length;
+    if (prefs.holdAttack && snapshot.attackHeld && !defendingMenu && state.mode === 'playing' && state.player.attackCooldown <= dt) {
+      snapshot.attackPressed = true;
+    }
+    routeClick(snapshot, events);
+    const before = state.mode;
+    const audioEvents = stepGame(state, snapshot, dt);
+    if (state.mode !== before || (defendingMenu && !state.dialogueQueue.length && !state.blessingChoices.length && !state.homesteadModal && !state.journalOpen)) resetInputs();
+    sound.playEvents({ ...events, ...audioEvents });
+    dirty = true;
+    menu?.sync();
+  }
+  const boss = state.bossTriggered ? state.enemies.find(e => e.alive && isBossKind(e.kind)) : undefined;
+  sound.updateBgm(dt, state.level.biome, state.mode, boss?.phase ?? 0, state.isHomestead, state.saveData.jukeboxTrack);
+}
+
+function frame(now: number): void {
+  simulation.run(now, tick);
+  if (wasTouch !== touchControls?.isEnabled()) { wasTouch = touchControls?.isEnabled(); fitCanvasSize(); }
+  if (dirty) {
+    dirty = false;
+    touchControls?.syncWithState(state);
+    if (pauseButton) pauseButton.hidden = state.mode !== 'playing' || !!(state.dialogueQueue.length || state.blessingChoices.length || state.homesteadModal || state.journalOpen);
+    if (state.mode !== 'title' || !menu) {
+      ctx.save();
+      ctx.setTransform(currentDpr, 0, 0, currentDpr, 0, 0);
+      renderer.render(ctx, state, !!wasTouch);
+      ctx.restore();
+    }
+  }
+  requestAnimationFrame(frame);
+}
 requestAnimationFrame(frame);

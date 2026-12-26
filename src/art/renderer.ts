@@ -1,3 +1,4 @@
+import { drawJourney, drawVitals, plate } from './hud';
 import {
   drawBiomeBackground, drawBiomeProp, drawBiomePropShadow, drawBiomeVignette,
   drawBiomeWeather, drawTerrainTile, drawWaterTile,
@@ -36,49 +37,30 @@ import {
   drawStardewPanel,
 } from './pixelRenderer';
 import { getSpriteAtlas, SpriteAtlas } from './sprites';
-import { BLESSING_MAP, hasBlessing } from '../game/blessings';
+
 import { getActiveWeapon, isBossKind } from '../game/combat';
 import { findNearbyHomesteadStation } from '../game/homestead';
-import { ALL_LEVELS, getAdventureCheckpoint, getAdventureResumeIndex } from '../game/levels';
+import { ALL_LEVELS } from '../game/levels';
 import { canRescueXiaoJing, findNearbyMailbox, isStageClueLocked } from '../game/mechanics';
 import { MUSHROOM_INFO } from '../game/mushroomSystem';
 import { getTileAt, isOneWayTile, isSolidTile } from '../game/physics';
-import { getWeaponDisplayName } from '../game/saveSystem';
 import { ALL_CLUE_IDS, CLUE_META, WEAPON_CATALOG } from '../game/story';
 import {
   ATTACK_DURATION,
-  BUFF_DURATION,
   COMBO_COUNTER_DECAY,
-  DASH_COOLDOWN,
   DialogueLine,
   DialogueSpeaker,
   EnemyState,
   GameState,
   HD_HEIGHT,
   HD_WIDTH,
-  MAX_MUSHROOM_POUCH,
   MovingPlatform,
-  Rect,
   TILE_SIZE,
   TileType,
   WORLD_VIEW_H,
   WORLD_VIEW_W,
   WORLD_ZOOM,
 } from '../game/types';
-
-// Native 1280x720 click rectangles for Title Screen 6-stage free level select
-export const TITLE_LEVEL_CARDS: Rect[] = [
-  { x: 254, y: 130, w: 244, h: 56 },
-  { x: 518, y: 130, w: 244, h: 56 },
-  { x: 782, y: 130, w: 244, h: 56 },
-  { x: 254, y: 196, w: 244, h: 56 },
-  { x: 518, y: 196, w: 244, h: 56 },
-  { x: 782, y: 196, w: 244, h: 56 },
-];
-
-export const TITLE_START_BTN: Rect = { x: 254, y: 266, w: 332, h: 48 };
-export const TITLE_HOMESTEAD_BTN: Rect = { x: 602, y: 266, w: 252, h: 48 };
-export const TITLE_BOSSRUSH_BTN: Rect = { x: 870, y: 266, w: 156, h: 48 };
 
 function drawEnvelope(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number): void {
   ctx.save();
@@ -164,6 +146,9 @@ export class GameRenderer {
   };
   public interactiveButtons: UIButton[] = [];
   public screenShakeEnabled = true;
+  public compactMap = false;
+  public reducedMotion = false;
+  public nativeMenu = false;
 
   constructor() {
     this.atlas = getSpriteAtlas();
@@ -178,7 +163,7 @@ export class GameRenderer {
 
     let shakeX = 0;
     let shakeY = 0;
-    if (this.screenShakeEnabled && state.mode !== 'paused' && state.shakeTimer > 0) {
+    if (!this.reducedMotion && this.screenShakeEnabled && state.mode !== 'paused' && state.shakeTimer > 0) {
       const mag = state.shakeIntensity * Math.min(1, state.shakeTimer * 6);
       shakeX = Math.round((Math.random() - 0.5) * 2 * mag);
       shakeY = Math.round((Math.random() - 0.5) * 2 * mag);
@@ -194,7 +179,7 @@ export class GameRenderer {
     ctx.scale(WORLD_ZOOM, WORLD_ZOOM);
     ctx.imageSmoothingEnabled = false;
 
-    drawBiomeBackground(ctx, state.level.biome, palette, camX, t, camY);
+    drawBiomeBackground(ctx, state.level.biome, palette, camX, t, camY, state.level.widthTiles * TILE_SIZE - WORLD_VIEW_W);
 
     for (const prop of state.level.props) {
       if (prop.layer === 'back') {
@@ -249,7 +234,7 @@ export class GameRenderer {
     // ========================================================
     ctx.imageSmoothingEnabled = false;
 
-    if (state.warpFlashTimer > 0) {
+    if (!this.reducedMotion && state.warpFlashTimer > 0) {
       ctx.fillStyle = `rgba(255, 252, 224, ${Math.min(0.65, state.warpFlashTimer * 2.2)})`;
       ctx.fillRect(0, 0, HD_WIDTH, HD_HEIGHT);
     }
@@ -257,20 +242,22 @@ export class GameRenderer {
     this.drawWorldPromptsHD(ctx, state, camX, camY, t, touchMode);
     this.drawFloatingTextsHD(ctx, state, camX, camY);
 
-    if (state.totemOverlayTimer > 0) {
+    if (!this.reducedMotion && state.totemOverlayTimer > 0) {
       this.drawTotemReviveOverlayHD(ctx, state);
     }
 
-    if (state.mode !== 'title') {
-      this.drawHudHD(ctx, state, t, touchMode);
-      if (state.isHomestead) {
-        this.drawHomesteadBannerCardHD(ctx, state);
-      } else {
+    if (state.mode !== 'title' && !state.dialogueQueue.length && !state.journalOpen && !state.homesteadModal && !state.blessingChoices.length) {
+      drawVitals(ctx, this.atlas, state, touchMode);
+      if (this.compactMap || state.isHomestead || state.isBossRush) drawJourney(ctx, this.atlas, state);
+      else {
+        ctx.save();
+        ctx.translate(-68, 0);
         this.drawMinimapHD(ctx, state, t);
-        this.drawComboCounterHD(ctx, state, t);
+        ctx.restore();
       }
+      if (!state.isHomestead) this.drawComboCounterHD(ctx, state, t);
     }
-    drawUltimateCutinHD(ctx, this.atlas, state);
+    if (!this.reducedMotion) drawUltimateCutinHD(ctx, this.atlas, state);
     drawBossIntroLetterboxHD(ctx, state);
     if (state.dialogueQueue.length > 0 && state.mode === 'playing') {
       this.drawDialogueBoxHD(ctx, state, t, touchMode);
@@ -1735,7 +1722,7 @@ export class GameRenderer {
         if (near) {
           const x = Math.max(102, Math.min(HD_WIDTH - 102, point.x));
           drawStardewPanel(ctx, x - 93, point.y - 68, 186, 33, '#fff4d8');
-          drawPixelText(ctx, touchMode ? '按「抱/交」读信' : '按 F 读信', x, point.y - 60, UI_COLORS.inkDark, 16, 'center', '');
+          drawPixelText(ctx, touchMode ? '按「互动」读信' : '按 F 读信', x, point.y - 60, UI_COLORS.inkDark, 16, 'center', '');
         }
       }
     }
@@ -1816,7 +1803,7 @@ export class GameRenderer {
         drawStardewPanel(ctx, cx, cy, cardW, 66, '#fff4cf');
         drawPixelText(ctx, `✦ ${info.name} [${info.tag}]`, cx + cardW / 2, cy + 9, '#8c3114', 14, 'center', '');
         drawPixelText(ctx, info.desc, cx + cardW / 2, cy + 28, UI_COLORS.inkDark, 11, 'center', '');
-        const interact = touchMode ? '点「抱/交」' : '按 F';
+        const interact = touchMode ? '点「互动」' : '按 F';
         const actionText = p.weapons.includes(ped.weapon)
           ? `${interact}切到这把武器` : p.weapons[1] === null
             ? '走近自动装入副手' : `${interact}替换当前第 ${p.activeSlot + 1} 槽`;
@@ -1860,7 +1847,7 @@ export class GameRenderer {
         drawPixelText(
           ctx,
           ready
-            ? touchMode ? '点「抱/交」解除王座封印' : '按 F 提交线索 · 解除王座封印'
+            ? touchMode ? '点「互动」解除王座封印' : '按 F 提交线索 · 解除王座封印'
             : `六星封印石碑：需集齐小井线索 (${p.clues.length}/${ALL_CLUE_IDS.length})`,
           pos.x,
           pos.y + Math.sin(t * 4) * 4,
@@ -1892,7 +1879,7 @@ export class GameRenderer {
       const text = offscreen
         ? pos.x < 12 ? '← 左边的小井在等你' : '去右边救小井 →'
         : peopleCanRescue
-          ? touchMode ? '点「抱/交」救小井' : '按 F 救小井'
+          ? touchMode ? '点「互动」救小井' : '按 F 救小井'
           : '走到小井身边';
       const x = Math.max(18, Math.min(HD_WIDTH - w - 18, Math.round(pos.x - w / 2)));
       const y = offscreen
@@ -2050,209 +2037,6 @@ export class GameRenderer {
     const sz = Math.round(16 * scale);
     ctx.drawImage(this.atlas.totem.normal, -sz / 2, -sz / 2, sz, sz);
     ctx.restore();
-  }
-
-  private drawHudHD(ctx: CanvasRenderingContext2D, state: GameState, t: number, touchMode: boolean): void {
-    const { player, cat } = state;
-    const font = touchMode ? 18 : 15;
-    drawStardewPanel(ctx, 16, 14, 524, 142);
-    drawRivet(ctx, 21, 19, '#ffe3aa');
-    drawRivet(ctx, 533, 19, '#ffe3aa');
-    drawRivet(ctx, 21, 149, '#ffe3aa');
-    drawRivet(ctx, 533, 149, '#ffe3aa');
-
-    const heartCount = Math.ceil(player.maxHp / 2);
-    const step = Math.min(27, Math.floor(165 / Math.max(1, heartCount)));
-    const low = player.hp <= 3 && Math.sin(t * 8) > 0;
-    drawItemWell(ctx, 27, 23, 239, 31, low ? '#edb592' : '#ebc995');
-    for (let i = 0; i < heartCount; i++) {
-      const hp = player.hp - i * 2;
-      const spr = hp >= 2 ? this.atlas.ui.heartFull : hp === 1 ? this.atlas.ui.heartHalf : this.atlas.ui.heartEmpty;
-      const width = step - 3;
-      const height = Math.min(23, width);
-      ctx.drawImage(spr.normal, 32 + i * step, 38 - Math.floor(height / 2), width, height);
-    }
-    drawPixelText(ctx, `${player.hp}/${player.maxHp}`, 258, 28, '#621f27', font, 'right', '');
-
-    drawItemWell(ctx, 272, 23, 37, 31, player.hasTotem ? '#fff2b4' : '#ddbd89', player.hasTotem);
-    if (player.hasTotem) {
-      ctx.drawImage(this.atlas.totem.normal, 278, 25, 25, 25);
-    } else {
-      drawPixelText(ctx, '图腾', 291, 30, '#705036', touchMode ? 14 : 12, 'center', '');
-    }
-
-    drawItemWell(ctx, 315, 23, 111, 31, '#f5e6bf');
-    const clueText = `线索 ${player.clues.length}/${ALL_CLUE_IDS.length}${touchMode ? '' : ' [Tab]'}`;
-    drawPixelText(ctx, clueText, 370, 28, player.clues.length >= ALL_CLUE_IDS.length ? '#28683d' : UI_COLORS.inkDark,
-      font, 'center', '', 101);
-    drawItemWell(ctx, 432, 23, 96, 31, '#fcdfa0');
-    ctx.drawImage(this.atlas.ui.coin.normal, 437, 29, 18, 18);
-    drawPixelText(ctx, String(player.coins), 520, 28, '#744015', font + 1, 'right', '', 61);
-
-    const bondReady = player.bondEnergy >= 100;
-    const bondLabel = bondReady ? (touchMode ? '点「奥义」释放' : '[R] 释放人猫合体奥义')
-      : `羁绊 ${Math.floor(player.bondEnergy)}%`;
-    const dashCooldown = hasBlessing(state, 'swift_breeze') ? DASH_COOLDOWN * 0.7 : DASH_COOLDOWN;
-    const dashAvailable = player.onGround || player.canAirDash;
-    const dashCharge = dashAvailable ? 1 - player.dashCooldown / dashCooldown : 0;
-    drawPixelText(ctx, bondLabel, 28, 57, bondReady ? '#90421a' : '#205472', font, 'left', '');
-    drawPixelText(ctx, dashAvailable ? (touchMode ? '冲刺' : '冲刺 [Shift]') : '冲刺 · 落地恢复',
-      292, 57, '#3c5d37', font, 'left', '');
-    drawPixelMeter(ctx, 27, 78, 254, 13, player.bondEnergy / 100,
-      bondReady ? '#d99a2c' : '#36a9c5', bondReady ? '#fff1a5' : '#a6fbfc', 4);
-    drawPixelMeter(ctx, 291, 78, 237, 13, dashCharge, '#5b9946', '#bce78c', 4);
-    if (bondReady && Math.sin(t * 5) > 0) drawGlint(ctx, 271, 66, 4, '#c3863d');
-
-    for (let slot = 0; slot < player.weapons.length; slot++) {
-      const wx = 27 + slot * 124;
-      const wy = 98;
-      const wk = player.weapons[slot];
-      const active = player.activeSlot === slot;
-      drawItemWell(ctx, wx, wy, 118, 45, active ? '#fff0b4' : '#e4c991', active);
-      if (!wk) {
-        drawPixelText(ctx, `[${slot + 1}] 空槽`, wx + 59, wy + 13, '#705036', font, 'center', '');
-        continue;
-      }
-
-      const level = player.weaponLevels[wk] ?? 1;
-      ctx.drawImage(this.atlas.weapons[wk].normal, wx + 5, wy + 7, 28, 28);
-      drawPixelText(ctx, `[${slot + 1}]${getWeaponDisplayName(wk, level).slice(0, 5)}`,
-        wx + 35, wy + 4, active ? '#802c16' : UI_COLORS.inkDark, touchMode ? 17 : 13, 'left', '', 78);
-      drawPixelText(ctx, '★'.repeat(level), wx + 35, wy + 24, '#835019', font - 1, 'left', '');
-    }
-
-    drawPixelText(ctx, touchMode ? '红菇' : '红菇 [E]', 276, 111, UI_COLORS.inkWarm, font, 'left', '');
-    for (let i = 0; i < MAX_MUSHROOM_POUCH; i++) {
-      const x = 336 + i * 34;
-      const y = 103;
-      const kind = player.pouch[i];
-      drawItemWell(ctx, x, y, 31, 34, kind ? '#f4dbac' : '#d4af78');
-      if (kind) ctx.drawImage(this.atlas.mushrooms[kind].normal, x + 3, y + 4, 25, 25);
-    }
-
-    const jettStatus = cat.idleAction === 'loaf' ? '揣手手' : cat.lockedEnemyId !== null ? '锁敌中' : `Lv.${cat.affinityLevel}`;
-    drawPixelText(ctx, 'Jett', 525, 101, '#345735', font - 1, 'right', '');
-    drawPixelText(ctx, jettStatus, 525, 120, '#345735', font - 1, 'right', '');
-
-    // Active Mushroom Buff Countdown Pills + Active Roguelike Blessings Strip!
-    let buffY = 163;
-    if (player.speedBuffTimer > 0) {
-      drawStardewPanel(ctx, 16, buffY, 224, 32, '#dff9ff');
-      const ratio = Math.min(1, player.speedBuffTimer / BUFF_DURATION);
-      ctx.fillStyle = '#4fc8f0';
-      ctx.fillRect(24, buffY + 23, Math.round(208 * ratio), 4);
-      drawPixelText(ctx, `✦ 疾风移速 ${player.speedBuffTimer.toFixed(1)}s`, 26, buffY + 5, '#195a80', font, 'left', '');
-      buffY += 36;
-    }
-    if (player.attackSpeedBuffTimer > 0) {
-      drawStardewPanel(ctx, 16, buffY, 224, 32, '#fff4cc');
-      const ratio = Math.min(1, player.attackSpeedBuffTimer / BUFF_DURATION);
-      ctx.fillStyle = '#e89d23';
-      ctx.fillRect(24, buffY + 23, Math.round(208 * ratio), 4);
-      drawPixelText(ctx, `✦ 狂攻射速 ${player.attackSpeedBuffTimer.toFixed(1)}s`, 26, buffY + 5, '#8a4612', font, 'left', '');
-      buffY += 36;
-    }
-    if (player.blessings.length > 0) {
-      const names = player.blessings.map((b) => BLESSING_MAP[b]?.name ?? b).join(' · ');
-      const pw = Math.min(524, Math.max(200, names.length * 13 + 48));
-      drawStardewPanel(ctx, 16, buffY, pw, 28, '#f5e8ff');
-      drawPixelText(ctx, `✦ 祝福：${names}`, 26, buffY + 4, '#5c2680', font, 'left', '', pw - 20);
-    }
-
-    // Boss Rush Wave & Speedrun Timer Pill (centered neatly in HUD-Minimap gap at x=751!)
-    if (state.isBossRush) {
-      drawStardewPanel(ctx, 661, 82, 180, 32, '#fff0c4');
-      drawPixelText(
-        ctx,
-        `连战 ${state.bossRushWave + 1}/6 · ${state.bossRushTimer.toFixed(1)}s`,
-        751,
-        90,
-        '#8a2b10',
-        font,
-        'center',
-        '',
-        162
-      );
-    }
-
-    // All 6 Biome Bosses Health Bar (Top Center!)
-    const activeBoss = state.bossTriggered
-      ? state.enemies.find((enemy) => enemy.alive && isBossKind(enemy.kind))
-      : undefined;
-    if (activeBoss) {
-      if (activeBoss.kind === 'boss_slime') {
-        this.drawBossBarHD(
-          ctx,
-          activeBoss.phase === 1
-            ? '史莱姆王 · 一形态 (1/3)'
-            : activeBoss.phase === 2
-              ? '紫晶荆棘王 · 二形态 (2/3)'
-              : '浮空星冠领主 · 终极形态 (3/3)',
-          activeBoss.hp,
-          activeBoss.maxHp,
-          activeBoss.phase === 1 ? '#62bf45' : activeBoss.phase === 2 ? '#b35cf2' : '#ff5e84',
-          activeBoss.phase === 1 ? '#a8eb7c' : activeBoss.phase === 2 ? '#e6b3ff' : '#ffd86b',
-          touchMode
-        );
-      } else if (activeBoss.kind === 'boss_scarecrow') {
-        this.drawBossBarHD(ctx, '暴走南瓜稻草人', activeBoss.hp, activeBoss.maxHp, '#eb7b24', '#ffd873', touchMode);
-      } else if (activeBoss.kind === 'boss_crab') {
-        this.drawBossBarHD(ctx, '海盗巨钳蟹船长', activeBoss.hp, activeBoss.maxHp, '#e04238', '#ff9e8a', touchMode);
-      } else if (activeBoss.kind === 'boss_mushroom') {
-        this.drawBossBarHD(ctx, '幻光菌伞女王', activeBoss.hp, activeBoss.maxHp, '#8b5cf6', '#9ef7ff', touchMode);
-      } else if (activeBoss.kind === 'boss_lava_lizard') {
-        this.drawBossBarHD(ctx, '熔岩炎魔蜥 (下劈踩背暴击!)', activeBoss.hp, activeBoss.maxHp, '#e8481c', '#ffe066', touchMode);
-      } else {
-        this.drawBossBarHD(ctx, '矿洞领主 · 晶石岩石傀儡·觉醒', activeBoss.hp, activeBoss.maxHp, '#4ab8e0', '#a8f5ff', touchMode);
-      }
-    }
-
-    // Stage Intro Banner
-    if (
-      state.stageBannerTimer > 0 &&
-      state.bossIntroTimer <= 0 &&
-      state.mode === 'playing' &&
-      state.dialogueQueue.length === 0
-    ) {
-      ctx.globalAlpha = Math.min(1, state.stageBannerTimer * 1.4);
-      drawStardewPanel(ctx, 440, 152, 400, 74);
-      drawPixelText(ctx, state.level.name, 640, 166, UI_COLORS.inkDark, 22, 'center', '');
-      drawPixelText(ctx, state.level.subtitle, 640, 198, UI_COLORS.inkWarm, 15, 'center', '');
-      ctx.globalAlpha = 1;
-    }
-  }
-
-  private drawHomesteadBannerCardHD(ctx: CanvasRenderingContext2D, state: GameState): void {
-    drawStardewPanel(ctx, HD_WIDTH - 348, 14, 332, 108, '#f8e9c6');
-    drawPixelText(ctx, '🏡 蛋蛋的星露农舍家园', HD_WIDTH - 182, 26, '#7a2f15', 18, 'center', '');
-    drawPixelText(ctx, '左右散步靠近设施按 [F] 打开面板', HD_WIDTH - 182, 54, UI_COLORS.inkDark, 13, 'center', '');
-    drawPixelText(
-      ctx,
-      state.saveData.xiaoJingRescued ? '✓ 小井已搬入摆摊 · 随时按 [F] 吐槽他！' : '提示：救回小井后他会搬来院子摆摊！',
-      HD_WIDTH - 182,
-      78,
-      state.saveData.xiaoJingRescued ? '#2d7a22' : '#8c5522',
-      12,
-      'center',
-      ''
-    );
-  }
-
-  private drawBossBarHD(
-    ctx: CanvasRenderingContext2D,
-    title: string,
-    hp: number,
-    maxHp: number,
-    barColor: string,
-    barLight: string,
-    touchMode: boolean
-  ): void {
-    const centerX = 751;
-    const barW = 344;
-    const x = centerX - barW / 2;
-    drawStardewPanel(ctx, x - 16, 14, barW + 32, 60, '#f3ddba');
-    drawPixelText(ctx, title, centerX, 20, UI_COLORS.inkDark, touchMode ? 20 : 17, 'center', '', barW);
-    drawPixelMeter(ctx, x, 47, barW, 17, hp / maxHp, barColor, barLight, 8);
   }
 
   private drawComboCounterHD(ctx: CanvasRenderingContext2D, state: GameState, t: number): void {
@@ -2702,8 +2486,18 @@ export class GameRenderer {
     ctx.fillRect(625, 184, 30, 3);
     ctx.fillRect(638, 172, 4, 4);
 
-    drawPixelText(ctx, '六王连战完成', 640, 221, '#54415f', 34, 'center', '');
+    drawPixelText(ctx, state.practice ? '练习完成' : '六王连战完成', 640, 221, '#54415f', 34, 'center', '');
     if (noHit) drawPixelText(ctx, '无伤金冠', 640, 267, '#86551f', 17, 'center', '');
+    if (state.practice) {
+      drawPixelText(ctx, `用时 ${state.bossRushTimer.toFixed(1)} 秒　最高连击 ×${state.player.bestCombo}`, 640, 322, '#3e3259', 23, 'center', '');
+      drawPixelText(ctx, '练习不消耗物资，不改变冒险进度', 640, 370, '#725365', 17, 'center', '');
+      const rect = { x: 493, y: 415, w: 294, h: 58 };
+      plate(ctx, rect.x, rect.y, rect.w, rect.h);
+      drawPixelText(ctx, touchMode ? '再练一次' : '再练一次  [R]', 640, 431, '#ffdf86', 20, 'center', '');
+      this.interactiveButtons.push({ id: 'restart_stage', rect });
+      this.drawVictoryReturnButton(ctx, 502, touchMode);
+      return;
+    }
     const best = state.saveData.stats.bossRushBestTime ?? state.bossRushTimer;
     const times = [
       { label: '本次用时', value: state.bossRushTimer, x: 514 },
@@ -2720,160 +2514,7 @@ export class GameRenderer {
   }
 
   private drawOverlaysHD(ctx: CanvasRenderingContext2D, state: GameState, t: number, touchMode: boolean): void {
-    if (state.mode === 'title') {
-      const checkpoint = getAdventureCheckpoint(state.saveData);
-      const resumeIndex = checkpoint?.levelIndex ?? (state.player.clues.length > 0
-        ? getAdventureResumeIndex(state.player.clues, state.saveData.xiaoJingRescued) : null);
-      ctx.save();
-      for (let band = 0; band < 8; band++) {
-        ctx.globalAlpha = 0.31 * (1 - band / 8);
-        ctx.fillStyle = '#22233e';
-        ctx.fillRect(0, band * 24, HD_WIDTH, 24);
-      }
-      for (let i = 0; i < 24; i++) {
-        const x = 36 + i * 52 + Math.round(Math.sin(t * 0.9 + i * 1.8) * 15);
-        const y = 338 + (i * 71) % 260 + Math.round(Math.sin(t * 1.6 + i) * 12);
-        ctx.globalAlpha = 0.2 + (1 + Math.sin(t * 2.4 + i * 2.7)) * 0.21;
-        if (i % 4 === 0) drawGlint(ctx, x, y, 3, '#ffd78b');
-        else {
-          ctx.fillStyle = i % 2 === 0 ? '#ffe5a3' : '#cef2d1';
-          ctx.fillRect(x, y, 3, 3);
-        }
-      }
-      ctx.restore();
-
-      drawStardewPanel(ctx, 390, 22, 500, 92, '#f4d79b');
-      ctx.fillStyle = '#c99358';
-      ctx.fillRect(474, 34, 332, 1);
-      ctx.fillRect(474, 97, 332, 1);
-      drawGlint(ctx, 474, 97, 3, '#b8834a');
-      drawGlint(ctx, 806, 97, 3, '#b8834a');
-      drawPixelGlow(ctx, 844, 66, 38, 'honey', 0.25 + Math.sin(t * 3) * 0.07);
-      ctx.drawImage(this.atlas.mushrooms.red.normal, 416, 46, 42, 42);
-      ctx.drawImage(this.atlas.totem.normal, 822, 42, 44, 48);
-      drawPixelText(ctx, '蛋 蛋 闯 关 记', 640, 43, '#783719', 44, 'center', '#af6c40', 340, '#fff0bd');
-
-      // 6 Clickable Biome Stage Cards (2x3 grid)
-      ALL_LEVELS.forEach((lvl, idx) => {
-        const card = TITLE_LEVEL_CARDS[idx];
-        const selected = state.selectedTitleLevel === idx;
-        const clueId = lvl.clues[0]?.clueId;
-        const clueFound = clueId ? state.player.clues.includes(clueId) : false;
-
-        drawStardewPanel(
-          ctx,
-          card.x,
-          card.y,
-          card.w,
-          card.h,
-          selected ? '#ffeb9e' : '#ebd3a2'
-        );
-        const palette = BIOME_PALETTES[lvl.biome];
-        const tileX = card.x + 10;
-        const tileY = card.y + 10;
-        drawItemWell(ctx, tileX, tileY, 36, 36, palette.skyMid, selected);
-        ctx.fillStyle = palette.sunColor;
-        ctx.fillRect(tileX + 24, tileY + 7, 5, 5);
-        ctx.fillStyle = palette.farHill;
-        ctx.fillRect(tileX + 2, tileY + 17, 32, 16);
-        ctx.fillRect(tileX + 6, tileY + 13, 12, 4);
-        ctx.fillStyle = palette.midHillShade;
-        ctx.fillRect(tileX + 17, tileY + 20, 17, 13);
-        ctx.fillStyle = palette.grassTop;
-        ctx.fillRect(tileX + 2, tileY + 26, 32, 2);
-        ctx.fillStyle = palette.dirtMid;
-        ctx.fillRect(tileX + 2, tileY + 28, 32, 5);
-        ctx.fillStyle = palette.pebble;
-        ctx.fillRect(tileX + 11, tileY + 30, 4, 1);
-        ctx.fillRect(tileX + 24, tileY + 31, 3, 1);
-        if (selected) {
-          drawGlint(ctx, card.x + card.w - 19, card.y + 18, Math.sin(t * 6) > 0 ? 4 : 3, '#bf8442');
-        }
-        drawPixelText(
-          ctx,
-          `[${idx + 1}] ${lvl.shortName}`,
-          card.x + card.w / 2,
-          card.y + 10,
-          selected ? '#8c2d10' : UI_COLORS.inkDark,
-          17,
-          'center',
-          ''
-        );
-        drawPixelText(
-          ctx,
-          idx === checkpoint?.levelIndex ? '从篝火继续' : idx === resumeIndex
-            ? '从本关起点继续' : lvl.hasBoss && state.saveData.xiaoJingRescued
-            ? '小井已回家' : clueFound ? '线索已找到' : touchMode ? '点按预览' : '点击或按数字键选关',
-          card.x + card.w / 2,
-          card.y + 34,
-          clueFound ? '#2d7a22' : UI_COLORS.inkWarm,
-          12,
-          'center',
-          ''
-        );
-      });
-
-      const pulse = Math.sin(t * 4) > -0.25;
-      drawStardewPanel(
-        ctx,
-        TITLE_START_BTN.x,
-        TITLE_START_BTN.y,
-        TITLE_START_BTN.w,
-        TITLE_START_BTN.h,
-        pulse ? '#ffe79c' : '#f2dcad'
-      );
-      drawPixelText(
-        ctx,
-        `▶ ${state.selectedTitleLevel === resumeIndex ? '续玩' : '出发'} · ${ALL_LEVELS[state.selectedTitleLevel].shortName}`,
-        TITLE_START_BTN.x + TITLE_START_BTN.w / 2,
-        TITLE_START_BTN.y + 14,
-        '#572611',
-        18,
-        'center',
-        ''
-      );
-
-      // Homestead Hub Button!
-      drawStardewPanel(
-        ctx,
-        TITLE_HOMESTEAD_BTN.x,
-        TITLE_HOMESTEAD_BTN.y,
-        TITLE_HOMESTEAD_BTN.w,
-        TITLE_HOMESTEAD_BTN.h,
-        '#c8f2b6'
-      );
-      drawPixelText(
-        ctx,
-        '🏡 星露农舍 [B]',
-        TITLE_HOMESTEAD_BTN.x + TITLE_HOMESTEAD_BTN.w / 2,
-        TITLE_HOMESTEAD_BTN.y + 15,
-        '#245916',
-        17,
-        'center',
-        ''
-      );
-
-      // Boss Rush Quick Button!
-      drawStardewPanel(
-        ctx,
-        TITLE_BOSSRUSH_BTN.x,
-        TITLE_BOSSRUSH_BTN.y,
-        TITLE_BOSSRUSH_BTN.w,
-        TITLE_BOSSRUSH_BTN.h,
-        '#ffd1d6'
-      );
-      drawPixelText(
-        ctx,
-        '⚔ 连战',
-        TITLE_BOSSRUSH_BTN.x + TITLE_BOSSRUSH_BTN.w / 2,
-        TITLE_BOSSRUSH_BTN.y + 15,
-        '#7a1c28',
-        16,
-        'center',
-        ''
-      );
-      return;
-    }
+    if (state.mode === 'title' || (this.nativeMenu && state.mode === 'paused')) return;
 
     if (state.mode === 'paused') {
       ctx.fillStyle = 'rgba(22, 12, 8, 0.55)';

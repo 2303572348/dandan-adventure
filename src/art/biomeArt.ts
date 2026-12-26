@@ -1,5 +1,6 @@
 import { BIOME_ATMOSPHERE, BIOME_PALETTES, BiomePalette } from './palette';
 import { drawContactShadow, drawPixelGlow, drawPixelLine } from './pixelRenderer';
+import { drawPanorama } from './panorama';
 import { BiomeId, LevelProp, TILE_SIZE, TileType, WORLD_VIEW_H, WORLD_VIEW_W } from '../game/types';
 
 const VIEW_W = WORLD_VIEW_W;
@@ -304,8 +305,10 @@ export function drawBiomeBackground(
   p: BiomePalette,
   camX: number,
   t: number,
-  camY = 0
+  camY = 0,
+  travel = 3250,
 ): void {
+  if (drawPanorama(ctx, biome, camX, camY, t, travel)) return;
   let layers = sceneryCache.get(p);
   if (!layers) {
     layers = {};

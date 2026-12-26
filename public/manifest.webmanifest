@@ -1,12 +1,12 @@
 {
   "name": "蛋蛋闯关记",
   "short_name": "蛋蛋闯关记",
-  "description": "星露谷像素风横版动作冒险游戏：与小狸花 Jett 一起闯荡 6 大风貌、强化神兵、挑战六王、营救小井！",
+  "description": "和小狸花 Jett 一起闯过六片奇境，寻找小井留下的信物，带他回家。",
   "start_url": "./",
   "display": "fullscreen",
   "orientation": "landscape",
-  "background_color": "#21140d",
-  "theme_color": "#5c3119",
+  "background_color": "#07131e",
+  "theme_color": "#091c2b",
   "icons": [
     {
       "src": "./icon.svg",

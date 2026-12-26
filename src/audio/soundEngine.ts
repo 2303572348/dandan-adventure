@@ -232,13 +232,44 @@ export class SoundEngine {
   private muted = false;
   private bgmStep = 0;
   private bgmTimer = 0;
+  private musicLevel = 0.65;
+  private effectsLevel = 0.75;
+  private effectsBus?: GainNode;
+  private musicBus?: GainNode;
+  private playingScore = false;
+  private theme?: AudioBufferSourceNode;
+  private themeGain?: GainNode;
+  private themeLoading = false;
+  private themeFailed = false;
+  private wantTheme = false;
+
+  public configure(muted: boolean, music: number, effects: number): void {
+    this.muted = muted;
+    this.musicLevel = music / 100;
+    this.effectsLevel = effects / 100;
+    if (this.ctx) {
+      this.musicBus?.gain.setTargetAtTime(muted ? 0 : this.musicLevel, this.ctx.currentTime, .022);
+      this.effectsBus?.gain.setTargetAtTime(muted ? 0 : this.effectsLevel, this.ctx.currentTime, .015);
+    }
+  }
+
+  public uiTick(confirm = false): void {
+    this.playTone(confirm ? 610 : 420, .078, 'sine', .068, confirm ? 850 : 550);
+    if (confirm) this.playTone(1060, .12, 'sine', .041, 960, .05);
+  }
+
+  public backgrounded(hidden: boolean): void {
+    if (!this.ctx) return;
+    if (hidden && this.ctx.state === 'running') void this.ctx.suspend().catch(() => {});
+    if (!hidden && this.ctx.state === 'suspended') this.unlock();
+  }
 
   public isMuted(): boolean {
     return this.muted;
   }
 
   public toggleMute(): boolean {
-    this.muted = !this.muted;
+    this.configure(!this.muted, this.musicLevel * 100, this.effectsLevel * 100);
     return this.muted;
   }
 
@@ -249,6 +280,11 @@ export class SoundEngine {
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
         this.ctx = new AudioCtx();
+        this.effectsBus = this.ctx.createGain();
+        this.musicBus = this.ctx.createGain();
+        this.effectsBus.connect(this.ctx.destination);
+        this.musicBus.connect(this.ctx.destination);
+        this.configure(this.muted, this.musicLevel * 100, this.effectsLevel * 100);
         // Warm acoustic lowpass bus + gentle meadow echo!
         this.masterFilter = this.ctx.createBiquadFilter();
         this.masterFilter.type = 'lowpass';
@@ -270,7 +306,7 @@ export class SoundEngine {
         feedback.connect(delay);
         delay.connect(wet);
         wet.connect(this.masterFilter);
-        this.masterFilter.connect(this.ctx.destination);
+        this.masterFilter.connect(this.effectsBus);
 
         // Pre-bake white noise buffer for soft percussion & explosions
         const sr = this.ctx.sampleRate;
@@ -280,7 +316,7 @@ export class SoundEngine {
       }
     }
     if (this.ctx && this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+      void this.ctx.resume().catch(() => {});
     }
   }
 
@@ -309,7 +345,8 @@ export class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
 
     osc.connect(gain);
-    const dest = useEcho && this.echoInput ? this.echoInput : this.masterFilter ?? this.ctx.destination;
+    const dest = this.playingScore && this.musicBus ? this.musicBus
+      : useEcho && this.echoInput ? this.echoInput : this.masterFilter ?? this.ctx.destination;
     gain.connect(dest);
     osc.start(now);
     osc.stop(now + duration + 0.025);
@@ -332,7 +369,7 @@ export class SoundEngine {
 
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(this.masterFilter ?? this.ctx.destination);
+    gain.connect(this.playingScore && this.musicBus ? this.musicBus : this.masterFilter ?? this.ctx.destination);
     src.start(now);
     src.stop(now + duration + 0.01);
   }
@@ -345,7 +382,20 @@ export class SoundEngine {
     isHomestead = false,
     jukeboxTrack: BgmTrackId = 'auto'
   ): void {
-    if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const theme = jukeboxTrack === 'auto' && (mode === 'title' ||
+      ((mode === 'playing' || mode === 'paused') && (biome === 'farm' || isHomestead) && bossPhase === 0));
+    if (this.wantTheme !== theme) {
+      this.wantTheme = theme;
+      this.themeGain?.gain.setTargetAtTime(theme ? .53 : 0, this.ctx.currentTime, .17);
+      this.bgmTimer = 0;
+      this.bgmStep = 0;
+    }
+    if (this.muted || !this.musicLevel) return;
+    if (theme && !this.themeFailed) {
+      if (!this.theme && !this.themeLoading) void this.loadTheme(this.ctx);
+      return;
+    }
     if (mode !== 'playing' && mode !== 'title') return;
 
     let song: SongScore;
@@ -374,6 +424,7 @@ export class SoundEngine {
     const pitchShift = bossPhase === 3 ? 2 : bossPhase === 2 ? 1 : 0;
     const volScale = mode === 'title' ? 0.55 : 1.0;
 
+    this.playingScore = true;
     // 1. Warm Lead Voice (with subtle detuned richness!)
     const leadNote = song.lead[idx];
     if (leadNote > 0) {
@@ -407,6 +458,29 @@ export class SoundEngine {
       this.playTone(210, 0.05, 'triangle', 0.022 * volScale, 120);
     } else if (drum === 'H') {
       this.playNoise(0.035, 5200, 0.013 * volScale);
+    }
+    this.playingScore = false;
+  }
+
+  private async loadTheme(ctx: AudioContext): Promise<void> {
+    this.themeLoading = true;
+    try {
+      const response = await fetch(`${import.meta.env.BASE_URL}music/sunward.mp3`);
+      if (!response.ok) throw new Error('Theme unavailable');
+      const buffer = await ctx.decodeAudioData(await response.arrayBuffer());
+      this.theme = ctx.createBufferSource();
+      this.theme.buffer = buffer;
+      this.theme.loop = true;
+      this.themeGain = ctx.createGain();
+      this.themeGain.gain.value = 0;
+      this.theme.connect(this.themeGain).connect(this.musicBus!);
+      this.themeGain.gain.setTargetAtTime(this.wantTheme ? .53 : 0, ctx.currentTime, .25);
+      this.theme.start();
+    } catch {
+      // Missing offline media falls back to the existing synth arrangement.
+      this.themeFailed = true;
+    } finally {
+      this.themeLoading = false;
     }
   }
 

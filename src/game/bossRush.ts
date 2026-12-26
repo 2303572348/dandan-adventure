@@ -128,11 +128,14 @@ export function spawnBossRushWave(
   state.projectiles = state.projectiles.filter((p) => p.life > 0 && !p.fromEnemy && !p.deflected);
   state.enemies = [];
 
+  const playerTile = Math.floor(state.player.x / TILE_SIZE);
+  const spawnOnRight = playerTile < state.level.widthTiles / 2;
   const boss = createEnemy(state.nextEntityId++, {
     kind: spec.kind,
-    tileX: 32,
+    tileX: playerTile + (spawnOnRight ? 15 : -15),
     tileY: spec.kind === 'boss_mushroom' ? 10 : 15,
   });
+  boss.facing = spawnOnRight ? -1 : 1;
   state.enemies.push(boss);
 
   // Trigger dramatic Boss Cinematic Letterbox Intro!
@@ -192,6 +195,13 @@ export function updateBossRush(
 
   const bossAlive = state.enemies.some((e) => e.alive && e.kind === waveSpec.kind);
   if (bossAlive) return;
+
+  if (state.practice) {
+    state.bossTriggered = false;
+    state.mode = 'victory';
+    audio.victory = true;
+    return;
+  }
 
   // Wave cleared!
   const nextWave = state.bossRushWave + 1;

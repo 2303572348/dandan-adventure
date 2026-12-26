@@ -3,6 +3,7 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig(({ mode }) => ({
   base: './',
+  define: { __GAME_VERSION__: JSON.stringify(process.env.npm_package_version ?? '2.0.0') },
   plugins: loadEnv(mode, process.cwd()).VITE_ENABLE_MOBILE === 'true' ? [{
     name: 'mobile-app-metadata',
     transformIndexHtml: () => [

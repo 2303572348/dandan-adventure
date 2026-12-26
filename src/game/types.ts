@@ -745,6 +745,7 @@ export interface InputSnapshot {
   jumpHeld: boolean;
   jumpPressed: boolean;
   attackPressed: boolean;
+  attackHeld?: boolean;
   dashPressed: boolean;
   eatPressed: boolean;
   interactPressed: boolean; // F key: Swap weapon / Seal / Chest / Hug Jett
@@ -842,6 +843,7 @@ export interface GameState {
   mode: GameMode;
   isHomestead: boolean;
   isBossRush: boolean;
+  practice: { wave: number; returnProgress: PersistentProgress } | null;
   bossRushWave: number; // 0..5 (6 bosses!)
   bossRushTimer: number;
   bossRushTookDamage: boolean;

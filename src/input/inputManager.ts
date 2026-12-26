@@ -28,6 +28,7 @@ export class InputManager {
   private virtualHeld = new Set<VirtualAction>();
   private virtualJustPressed = new Set<VirtualAction>();
   private mouseAttackQueued = false;
+  private mouseHeld = false;
   private mouseDashQueued = false;
   private mouseConfirmQueued = false;
   private lastClick: CanvasClick | null = null;
@@ -39,6 +40,8 @@ export class InputManager {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     canvas.addEventListener('pointerdown', this.onPointerDown);
+    window.addEventListener('pointerup', this.releaseMouse);
+    window.addEventListener('pointercancel', this.releaseMouse);
     canvas.addEventListener('contextmenu', this.onContextMenu);
   }
 
@@ -67,6 +70,7 @@ export class InputManager {
     this.justPressed.clear();
     this.clearVirtualInputs(true);
     this.mouseAttackQueued = false;
+    this.mouseHeld = false;
     this.mouseDashQueued = false;
     this.mouseConfirmQueued = false;
     this.lastClick = null;
@@ -100,6 +104,10 @@ export class InputManager {
     e.preventDefault();
   };
 
+  private releaseMouse = (e: PointerEvent): void => {
+    if (e.pointerType !== 'touch' && (e.buttons & 1) === 0) this.mouseHeld = false;
+  };
+
   private onPointerDown = (e: PointerEvent): void => {
     const rect = this.canvas.getBoundingClientRect();
     const vx = ((e.clientX - rect.left) / rect.width) * HD_WIDTH;
@@ -111,6 +119,7 @@ export class InputManager {
       // On desktop mouse, clicking the canvas attacks; on touchscreen, the dedicated Attack button handles attacks!
       if (e.pointerType !== 'touch') {
         this.mouseAttackQueued = true;
+        this.mouseHeld = true;
       }
     } else if (e.button === 2) {
       this.mouseDashQueued = true;
@@ -162,6 +171,7 @@ export class InputManager {
       jumpPressed: wasPressed('Space', 'KeyW', 'ArrowUp', 'KeyK') || vPressed('jump'),
       attackPressed:
         wasPressed('KeyJ', 'KeyZ', 'KeyX') || this.mouseAttackQueued || vPressed('attack'),
+      attackHeld: isHeld('KeyJ', 'KeyZ', 'KeyX') || this.mouseHeld || vHeld('attack'),
       dashPressed:
         wasPressed('ShiftLeft', 'ShiftRight', 'KeyL') || this.mouseDashQueued || vPressed('dash'),
       eatPressed: wasPressed('KeyE', 'KeyH') || vPressed('eat'),
@@ -190,6 +200,8 @@ export class InputManager {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
+    window.removeEventListener('pointerup', this.releaseMouse);
+    window.removeEventListener('pointercancel', this.releaseMouse);
     this.canvas.removeEventListener('contextmenu', this.onContextMenu);
   }
 }

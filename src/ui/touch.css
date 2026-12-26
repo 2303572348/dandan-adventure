@@ -1,0 +1,343 @@
+.storage-notice {
+  position: fixed;
+  top: calc(var(--safe-top) + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 45;
+  width: max-content;
+  max-width: min(480px, calc(100vw - var(--safe-left) - var(--safe-right) - 20px));
+  pointer-events: none;
+}
+
+.storage-notice:not(:empty) {
+  padding: 7px 12px;
+  border: 1px solid #e6b863;
+  border-radius: 8px;
+  background: #3b2519;
+  color: #fff0c8;
+  font-size: 14px;
+  line-height: 1.4;
+  text-align: center;
+}
+
+/* ========================================================
+   MOBILE QUICK UTILITY BAR (Bottom-Center in Landscape, Top in Portrait — ZERO HUD overlap!)
+   ======================================================== */
+#mobile-quickbar {
+  display: none;
+  position: fixed;
+  bottom: calc(var(--safe-bottom) + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 35;
+  gap: 5px;
+  flex-wrap: wrap;
+  width: max-content;
+  max-width: calc(100vw - var(--safe-left) - var(--safe-right) - 8px);
+  align-items: center;
+  justify-content: center;
+  padding: 4px 8px;
+  background: rgba(52, 28, 15, 0.72);
+  border: 2px solid rgba(239, 199, 126, 0.72);
+  border-radius: 20px;
+  backdrop-filter: blur(4px);
+}
+
+body.mobile-portrait #mobile-quickbar {
+  position: static;
+  transform: none;
+  max-width: calc(100vw - 8px);
+  margin-bottom: 9px;
+  gap: 3px;
+  padding: 3px 5px;
+}
+
+body.mobile-portrait .mob-pill {
+  font-size: 10.5px;
+  padding: 3px 6px;
+}
+
+body.mobile-portrait .touch-cluster-left {
+  left: 10px;
+  bottom: calc(var(--safe-bottom) + 18px);
+  transform: scale(0.84);
+  transform-origin: bottom left;
+}
+
+body.mobile-portrait .touch-cluster-right {
+  right: 10px;
+  bottom: calc(var(--safe-bottom) + 18px);
+  transform: scale(0.84);
+  transform-origin: bottom right;
+}
+
+#mobile-quickbar.active,
+#mobile-quickbar.settings-visible {
+  display: flex;
+}
+
+#mobile-quickbar:not(.settings-visible) #btn-mob-shake,
+#mobile-quickbar:not(.active) .mob-pill:not(#btn-mob-shake) {
+  display: none;
+}
+
+.mob-pill {
+  touch-action: none;
+  cursor: pointer;
+  border: 1.5px solid #3f1f0e;
+  background: linear-gradient(180deg, rgba(246, 228, 188, 0.92), rgba(223, 189, 126, 0.92));
+  color: #472515;
+  font-weight: 800;
+  font-size: 12px;
+  padding: 4px 9px;
+  border-radius: 14px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.35);
+  white-space: nowrap;
+}
+
+.mob-pill.pressed {
+  transform: scale(0.92);
+  filter: brightness(1.12);
+}
+
+#btn-mob-shake {
+  min-height: 32px;
+}
+
+#btn-mob-shake[aria-pressed="false"] {
+  background: #784d3a;
+  color: #fff5d8;
+}
+
+/* Gentle Rotate-to-Landscape Hint Pill (Portrait only, tap to dismiss!) */
+#rotate-hint {
+  display: none;
+  position: fixed;
+  bottom: calc(var(--safe-bottom) + 230px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  padding: 5px 14px;
+  background: rgba(48, 26, 14, 0.85);
+  color: #ffe89c;
+  border: 1.5px solid #e6b863;
+  border-radius: 16px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+#rotate-hint.visible:not(.dismissed) {
+  display: block;
+}
+
+body.mobile-portrait #rotate-hint {
+  position: static;
+  transform: none;
+  margin-top: 11px;
+}
+
+/* ========================================================
+   MOBILE MULTI-TOUCH VIRTUAL GAMEPAD (Stardew Translucent Theme)
+   ======================================================== */
+#touch-gamepad {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+  touch-action: none;
+}
+
+#touch-gamepad.active {
+  display: block;
+}
+
+.touch-cluster-left {
+  position: fixed;
+  left: calc(var(--safe-left) + 18px);
+  bottom: calc(var(--safe-bottom) + 18px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+#touch-dpad-zone {
+  display: flex;
+  gap: 12px;
+  padding: 6px;
+  border-radius: 36px;
+  background: rgba(40, 22, 12, 0.32);
+  border: 1.5px solid rgba(242, 206, 138, 0.32);
+  touch-action: none;
+}
+
+.dpad-bottom-row {
+  display: flex;
+  gap: 12px;
+}
+
+.touch-cluster-right {
+  position: fixed;
+  right: calc(var(--safe-right) + 18px);
+  bottom: calc(var(--safe-bottom) + 18px);
+  width: 214px;
+  height: 174px;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.tbtn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 2.5px solid rgba(64, 32, 16, 0.85);
+  color: #fffaf0;
+  font-weight: 900;
+  text-shadow: 0 1px 2px rgba(35, 16, 8, 0.9);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 250, 230, 0.45),
+    0 5px 14px rgba(0, 0, 0, 0.42);
+  touch-action: none;
+  cursor: pointer;
+  opacity: 0.78;
+  transition: transform 0.06s ease, opacity 0.08s ease;
+}
+
+.tbtn .sub {
+  font-size: 10px;
+  opacity: 0.92;
+  margin-top: -1px;
+}
+
+.tbtn.pressed {
+  transform: scale(0.9);
+  opacity: 0.98;
+  filter: brightness(1.18);
+}
+
+.tbtn-dir {
+  width: 64px;
+  height: 64px;
+  font-size: 24px;
+  background: radial-gradient(circle at 35% 30%, #e8be76, #a86c2f);
+}
+
+.tbtn-down {
+  width: 66px;
+  height: 44px;
+  border-radius: 22px;
+  font-size: 13px;
+  background: radial-gradient(circle at 35% 30%, #86d96a, #3e8a2e);
+}
+
+.tbtn-pogo {
+  width: 66px;
+  height: 44px;
+  border-radius: 22px;
+  font-size: 13px;
+  background: radial-gradient(circle at 35% 30%, #7ce8ff, #2c7ba8);
+}
+
+/* Right Action Diamond Ergonomic Positions */
+#btn-touch-attack {
+  position: absolute;
+  right: 72px;
+  bottom: 4px;
+  width: 74px;
+  height: 74px;
+  font-size: 20px;
+  background: radial-gradient(circle at 35% 30%, #ffd24d, #d46519);
+}
+
+#btn-touch-jump {
+  position: absolute;
+  right: 0;
+  bottom: 46px;
+  width: 68px;
+  height: 68px;
+  font-size: 19px;
+  background: radial-gradient(circle at 35% 30%, #88e66c, #3b8c2a);
+}
+
+#btn-touch-dash {
+  position: absolute;
+  right: 146px;
+  bottom: 62px;
+  width: 58px;
+  height: 58px;
+  font-size: 15px;
+  background: radial-gradient(circle at 35% 30%, #85f0ff, #267da8);
+}
+
+#btn-touch-interact {
+  position: absolute;
+  right: 76px;
+  bottom: 92px;
+  width: 58px;
+  height: 58px;
+  font-size: 14px;
+  background: radial-gradient(circle at 35% 30%, #ffa3c8, #c43f70);
+}
+
+#btn-touch-ult {
+  position: absolute;
+  right: 6px;
+  bottom: 122px;
+  width: 58px;
+  height: 58px;
+  font-size: 14px;
+  background: radial-gradient(circle at 35% 30%, #9b82c9, #543d82);
+  opacity: 0.62;
+}
+
+#btn-touch-ult.ult-ready {
+  background: radial-gradient(circle at 35% 30%, #fff27a, #e87a1c);
+  border-color: #fff6bd;
+  opacity: 0.96;
+  box-shadow:
+    0 0 18px rgba(255, 224, 92, 0.9),
+    0 0 32px rgba(126, 242, 255, 0.7);
+  animation: ultPulse 0.9s infinite alternate;
+}
+
+@keyframes ultPulse {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.1);
+  }
+}
+
+/* Compact sizing for small landscape phones (e.g., iPhone SE 375px height) */
+@media (max-height: 460px) {
+  .touch-cluster-left {
+    left: calc(var(--safe-left) + 10px);
+    bottom: calc(var(--safe-bottom) + 8px);
+    gap: 6px;
+  }
+  .touch-cluster-right {
+    right: calc(var(--safe-right) + 10px);
+    bottom: calc(var(--safe-bottom) + 8px);
+    transform: scale(0.86);
+    transform-origin: bottom right;
+  }
+  .tbtn-dir {
+    width: 56px;
+    height: 56px;
+    font-size: 20px;
+  }
+  .tbtn-down,
+  .tbtn-pogo {
+    width: 58px;
+    height: 36px;
+    font-size: 11px;
+  }
+}

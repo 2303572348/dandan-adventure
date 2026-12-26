@@ -326,7 +326,7 @@ export function drawStardewPanel(
   }
 }
 
-const PIXEL_FONT_STACK = '"VT323", "Fusion Pixel 12px Monospaced zh_hans", "Microsoft YaHei", "PingFang SC", monospace';
+const PIXEL_FONT_STACK = 'Valley, "Microsoft YaHei", "PingFang SC", sans-serif';
 
 export function drawPixelText(
   ctx: CanvasRenderingContext2D,

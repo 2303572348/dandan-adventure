@@ -1,17 +1,19 @@
 {
   "name": "dandan-adventure",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "《蛋蛋闯关记》— 星露谷像素风横版闯关冒险游戏",
+  "description": "《蛋蛋闯关记》和小狸花 Jett 一起寻找小井的横版动作冒险",
   "type": "module",
   "scripts": {
     "dev": "vite --host",
     "dev:mobile": "vite --host --port 5173 --mode mobile",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host",
-    "test": "vitest run"
+    "test": "vitest run",
+    "playtest": "node scripts/playtest.mjs"
   },
   "devDependencies": {
+    "playwright-core": "^1.66.1",
     "typescript": "^5.7.3",
     "vite": "^6.1.0",
     "vitest": "^3.0.5"

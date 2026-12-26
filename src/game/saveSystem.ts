@@ -24,6 +24,14 @@ const temporarySaves = new WeakSet<SaveData>();
 const savedSlotContents = new WeakMap<SaveData, string | null>();
 const saveRetries = new WeakMap<SaveData, ReturnType<typeof setTimeout>>();
 
+/** Practice uses a disposable copy, including nested stats and loadouts.
+ * Never register the copy as an owner of the browser's adventure slot. */
+export function createPracticeSave(source: SaveData): SaveData {
+  const copy = structuredClone(source);
+  temporarySaves.add(copy);
+  return copy;
+}
+
 export function setStorageFailureHandler(handler?: (failure: StorageFailure) => void): void {
   onStorageFailure = handler;
 }
@@ -458,6 +466,7 @@ export function syncStateToSave(state: GameState): void {
 }
 
 export function evaluateAchievements(state: GameState, audio: GameAudioEvents): void {
+  if (state.practice) return;
   syncStateToSave(state);
   const s = state.saveData;
   let unlockedAny = false;

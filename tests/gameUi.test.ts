@@ -61,7 +61,7 @@ async function setupGame(
     location: { search: '' },
     innerWidth: mobile ? 390 : HD_WIDTH,
     innerHeight: mobile ? 844 : HD_HEIGHT,
-    matchMedia: () => ({ matches: mobile }),
+    matchMedia: (query: string) => ({ matches: mobile && query === '(pointer: coarse)' }),
     localStorage,
   });
   const toggleQuickbarClass = vi.fn();
@@ -181,7 +181,10 @@ afterEach(() => {
 
 describe('Rendering work', () => {
   it('reuses the minimap terrain and redraws it when a switch adds a bridge or the level changes', async () => {
-    const { canvas, engine, state, frame } = await setupGame((engine) => engine.startNewGame(0, false));
+    const { canvas, engine, state, frame } = await setupGame((engine) => engine.startNewGame(0, false), false, {
+      getItem: (key) => key === 'dandan_options_v1' ? '{"compactMap":false}' : null,
+      setItem: () => {},
+    });
     const drawImage = vi.spyOn(canvas.getContext(), 'drawImage');
     const minimap = () => drawImage.mock.calls.find((call) => call[1] === 974 && call[2] === 46)?.[0];
     frame();
@@ -251,6 +254,18 @@ describe('Rendering work', () => {
 });
 
 describe('Screen shake controls', () => {
+  it('suppresses camera motion in reduced motion mode even when shake is enabled', async () => {
+    const { state, frame, drawBackground } = await setupGame((engine) => engine.startNewGame(0, false), true, {
+      getItem: (key) => key === 'dandan_options_v1' ? '{"reducedMotion":true}' : null,
+      setItem: () => {},
+    });
+    vi.spyOn(Math, 'random').mockReturnValue(.875);
+    state.shakeTimer = .5;
+    state.shakeIntensity = 8;
+    frame();
+    expect(drawBackground.mock.lastCall?.[3]).toBe(Math.round(state.cameraX));
+    expect(drawBackground.mock.lastCall?.[5]).toBe(Math.round(state.cameraY));
+  });
   it.each(['pause key', 'window blur'])('stops camera offsets after %s and restores shake on resume', async (pauseAction) => {
     const { state, frame, key, drawBackground, mockWindow } = await setupGame(
       (engine) => engine.startNewGame(0, false)

@@ -1,5 +1,5 @@
 import { applyBlessingChoice, hasBlessing } from './blessings';
-import { buildBossRushLevel, spawnBossRushWave, updateBossRush } from './bossRush';
+import { BOSS_RUSH_WAVES, buildBossRushLevel, spawnBossRushWave, updateBossRush } from './bossRush';
 import { createCatState, triggerHugJett, updateCatCompanion } from './catCompanion';
 import {
   damagePlayer,
@@ -42,6 +42,7 @@ import {
 } from './mushroomSystem';
 import { isSolidTile, moveAndCollide, rectsOverlap } from './physics';
 import {
+  createPracticeSave,
   evaluateAchievements,
   getJettAffinityLevel,
   loadSaveData,
@@ -95,6 +96,7 @@ import {
 const CHECKPOINT_SPAWN_Y_OFFSET = -4;
 
 export function extractProgress(state: GameState): PersistentProgress {
+  if (state.practice) return state.practice.returnProgress;
   syncStateToSave(state);
   return {
     clues: [...state.player.clues],
@@ -248,6 +250,15 @@ function buildStateFromLevel(
     carry,
     opts?.applyShopSupplies ?? false
   );
+  // Dialogue freezes physics. Stand on the actual floor from the first frame,
+  // while leaving a saved campfire's precise respawn coordinates intact.
+  if (!checkpoint) {
+    const floor = tiles.findIndex((row, y) => y >= level.spawnTile.y && isSolidTile(row[level.spawnTile.x]));
+    if (floor >= 0) {
+      player.y = player.lastSafeY = floor * TILE_SIZE - player.h;
+      player.onGround = true;
+    }
+  }
   const cat = createCatState(
     player,
     save.equippedCostume,
@@ -388,6 +399,7 @@ function buildStateFromLevel(
     mode,
     isHomestead,
     isBossRush: Boolean(opts?.isBossRush),
+    practice: null,
     bossRushWave: 0,
     bossRushTimer: 0,
     bossRushTookDamage: false,
@@ -540,6 +552,24 @@ export function startBossRush(
     applyShopSupplies: true,
   });
   spawnBossRushWave(state, 0, audio);
+  return state;
+}
+
+export function startBossPractice(
+  wave: number, carry: PersistentProgress, audio: GameAudioEvents = {},
+): GameState {
+  if (!BOSS_RUSH_WAVES[wave]) throw new RangeError('未知守护者');
+  const level = buildBossRushLevel();
+  level.biome = ALL_LEVELS[wave].biome;
+  level.shortName = '守护者练习';
+  const copy = createPracticeSave(carry.saveData ?? loadSaveData());
+  const state = buildStateFromLevel(level, 'playing', copy, {
+    ...carry, saveData: copy, hasTotem: false, pouch: ['red', 'red'],
+    score: 0, defeatedCount: 0, blessings: [],
+  }, { isBossRush: true, playIntroDialogue: false });
+  state.practice = { wave, returnProgress: carry };
+  state.player.bondEnergy = 50;
+  spawnBossRushWave(state, wave, audio);
   return state;
 }
 
@@ -1352,9 +1382,13 @@ function updateCamera(state: GameState, dt: number): void {
   let targetX: number;
   if (state.bossTriggered && level.bossArenaStartTileX) {
     const arenaStartPx = level.bossArenaStartTileX * TILE_SIZE;
-    targetX = Math.min(maxCamX, Math.max(
-      arenaStartPx, player.x + player.w * 0.5 - WORLD_VIEW_W * 0.45
-    ));
+    const center = player.x + player.w / 2;
+    const boss = state.enemies.find((e) => e.alive && e.kind === level.stageBossKind);
+    // Frame both combatants, but leave the player room to dodge at either edge.
+    const lead = boss ? (boss.x + boss.w / 2 - center) * .44 : player.facing * 22;
+    const limit = WORLD_VIEW_W * .32;
+    targetX = Math.min(maxCamX, Math.max(arenaStartPx,
+      center + Math.max(-limit, Math.min(limit, lead)) - WORLD_VIEW_W / 2));
   } else {
     targetX = player.x + player.w * 0.5 + player.facing * 26 - WORLD_VIEW_W * 0.44;
     targetX = Math.max(0, Math.min(maxCamX, targetX));
@@ -1541,7 +1575,9 @@ export function stepGame(
     state.player.animTime += dt;
     state.cat.animTime += dt;
     updateEffects(state, dt);
-    if (input.homesteadPressed || input.confirmPressed || input.jumpPressed) {
+    if (state.practice && input.restartPressed && !input.homesteadPressed) {
+      Object.assign(state, startBossPractice(state.practice.wave, state.practice.returnProgress, audio));
+    } else if (input.homesteadPressed || input.confirmPressed || input.jumpPressed) {
       Object.assign(state, returnToHomestead(state));
       audio.jump = true;
     }
@@ -1563,7 +1599,9 @@ export function stepGame(
       audio.checkpointLit = true;
     } else if (input.restartPressed || (!hasLitCp && (input.confirmPressed || input.jumpPressed))) {
       const carry = extractProgress(state);
-      const fresh = state.isBossRush
+      const fresh = state.practice
+        ? startBossPractice(state.practice.wave, carry, audio)
+        : state.isBossRush
         ? startBossRush(carry, audio)
         : startNewGame(state.levelIndex, false, carry);
       Object.assign(state, fresh);

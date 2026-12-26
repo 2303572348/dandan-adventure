@@ -8,6 +8,7 @@ import {
   createTitleState,
   enterHomestead,
   extractProgress,
+  startBossPractice,
   startBossRush,
   startNewGame,
   stepGame,
@@ -65,6 +66,51 @@ function makeProjectile(overrides: Partial<Projectile> = {}): Projectile {
 }
 
 describe('状态切换边界', () => {
+  it.each(ALL_LEVELS)('在 $shortName 的第一句对白之前，蛋蛋和 Jett 已经站稳', (level) => {
+    const { player, cat, tiles } = startNewGame(level.index, true);
+    expect(player.onGround).toBe(true);
+    expect(player.lastSafeY).toBe(player.y);
+    for (const body of [player, cat]) {
+      expect((body.y + body.h) % TILE_SIZE).toBe(0);
+      expect([TileType.Brick, TileType.Ground]).toContain(tiles[(body.y + body.h) / TILE_SIZE][Math.floor(body.x / TILE_SIZE)]);
+    }
+  });
+
+  it.each(BOSS_RUSH_WAVES)('$title 练习开场同框，胜负后重试同一个守护者，主线进度不变', (spec) => {
+    const title = createTitleState(createDefaultSaveData());
+    title.saveData.campfireCheckpoint = { levelIndex: 0, tileX: 80, tileY: 15 };
+    title.saveData.boughtBento = true;
+    const carry = extractProgress(title);
+    const before = structuredClone(carry);
+    const wave = BOSS_RUSH_WAVES.indexOf(spec);
+    const state = startBossPractice(wave, carry);
+    stepFrames(state, 3);
+    const boss = state.enemies[0];
+    expect(boss.kind).toBe(spec.kind);
+    for (const body of [state.player, boss]) {
+      expect(body.x - state.cameraX).toBeGreaterThan(0);
+      expect(body.x + body.w - state.cameraX).toBeLessThan(WORLD_VIEW_W);
+    }
+    state.saveData.stats.bestCombo = 300;
+    state.player.coins += 123;
+    state.mode = 'gameover';
+    stepGame(state, emptyInput({ confirmPressed: true }), 1 / 60);
+    expect(state.bossRushWave).toBe(wave);
+    expect(state.player.hp).toBe(state.player.maxHp);
+    state.enemies[0].alive = false;
+    expect(stepGame(state, emptyInput(), 1 / 60).victory).toBe(true);
+    expect(state.blessingChoices).toHaveLength(0);
+    expect(state.saveData.stats.bossRushBestTime).toBeNull();
+    expect(state.mode).toBe('victory');
+    stepGame(state, emptyInput({ restartPressed: true }), 1 / 60);
+    expect(state.enemies[0].kind).toBe(spec.kind);
+    expect(state.bossRushTimer).toBe(0);
+    stepGame(state, emptyInput({ homesteadPressed: true }), 1 / 60);
+    expect(state.isHomestead).toBe(true);
+    expect(state.practice).toBeNull();
+    expect(state.saveData).toEqual(before.saveData);
+    expect(carry).toEqual(before);
+  });
   it('不会在敌人弹幕击倒玩家的同一帧收取线索', () => {
     const state = startNewGame(0, false);
     for (const enemy of state.enemies) enemy.alive = false;
