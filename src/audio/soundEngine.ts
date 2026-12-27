@@ -312,7 +312,15 @@ export class SoundEngine {
         const sr = this.ctx.sampleRate;
         this.noiseBuffer = this.ctx.createBuffer(1, Math.floor(sr * 0.3), sr);
         const data = this.noiseBuffer.getChannelData(0);
-        for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+        // Audio initialization must never consume gameplay randomness. On
+        // HTTPS, this buffer is created by the first key press, which used to
+        // shift boss patterns in deterministic browser replays.
+        let noiseSeed = 0x6d2b79f5;
+        for (let i = 0; i < data.length; i++) {
+          noiseSeed = Math.imul(noiseSeed ^ (noiseSeed >>> 15), 1 | noiseSeed);
+          noiseSeed ^= noiseSeed + Math.imul(noiseSeed ^ (noiseSeed >>> 7), 61 | noiseSeed);
+          data[i] = ((noiseSeed ^ (noiseSeed >>> 14)) >>> 0) / 2147483648 - 1;
+        }
       }
     }
     if (this.ctx && this.ctx.state === 'suspended') {
