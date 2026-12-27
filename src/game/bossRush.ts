@@ -98,6 +98,10 @@ export function spawnBossRushWave(
   if (!spec) return;
 
   state.bossRushWave = waveIndex;
+  Object.assign(state.player, {
+    guardTimer: 0, guardCooldown: 0, bufferedGuard: false,
+    guardedCounter: false, counterTimer: 0, counterTargetId: null,
+  });
   state.bossTriggered = true;
   state.sealUnlocked = true;
   state.level.stageBossKind = spec.kind;

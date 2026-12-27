@@ -44,10 +44,10 @@ export function updateMovingPlatforms(state: GameState, dt: number): void {
   }
 }
 
-export function updateUpdrafts(state: GameState, dt: number): void {
+export function updateUpdrafts(state: GameState, dt: number, descend = false): void {
   const { player, cat } = state;
   for (const z of state.updrafts) {
-    if (rectsOverlap(player, z)) {
+    if (!descend && rectsOverlap(player, z)) {
       player.vy = Math.max(-215, player.vy - z.strength * dt);
       player.onGround = false;
       player.canAirDash = true;

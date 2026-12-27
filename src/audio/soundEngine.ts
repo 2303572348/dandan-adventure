@@ -566,6 +566,17 @@ export class SoundEngine {
       this.playTone(740, .41, 'triangle', .067, 718, .045);
       this.playNoise(.15, 5200, .045);
     }
+    if (events.scarfParry) {
+      this.playNoise(.085, 2700, .088);
+      this.playTone(242, .1, 'triangle', .097, 87);
+      this.playTone(1302, .38, 'sine', .067, 1236, .018);
+      this.playTone(2621, .24, 'sine', .033, 2352, .047);
+    }
+    if (events.wardBreak) {
+      this.playNoise(.125, 5200, .06);
+      this.playTone(1690, .26, 'sine', .046, 1490);
+      this.playTone(873, .46, 'sine', .043, 758, .051);
+    }
     if (events.teamStrike) {
       this.playNoise(.09, 3400, .076);
       this.playTone(390, .14, 'triangle', .08, 92);

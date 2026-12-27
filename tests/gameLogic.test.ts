@@ -3,6 +3,7 @@ import { applyBlessingChoice } from '../src/game/blessings';
 import { BOSS_RUSH_WAVES, spawnBossRushWave } from '../src/game/bossRush';
 import { damageEnemy, damagePlayer, getActiveWeapon } from '../src/game/combat';
 import { createEnemy } from '../src/game/enemies';
+import { crackWard } from '../src/game/guardians';
 import {
   createGameState,
   createTitleState,
@@ -214,7 +215,7 @@ describe('蛋蛋与 Jett 的配合', () => {
     stepFrames(state, 1, () => emptyInput({ dashPressed: true }));
     expect(damagePlayer(state, 1, 0, {})).toBe(false);
     stepFrames(state, 5);
-    expect(damagePlayer(state, 1, 0, {}, 'projectile')).toBe(false);
+    expect(damagePlayer(state, 1, 0, {}, { sourceId: 500 })).toBe(false);
     expect(state.player.counterTimer).toBe(0);
     expect(state.player.bondEnergy).toBe(0);
   });
@@ -548,7 +549,27 @@ describe('篝火检查点跨局续玩', () => {
     expect(createTitleState().selectedTitleLevel).toBe(1);
   });
 
-  it.each(['title', 'homestead', 'boss rush', 'restart'] as const)('从 %s 开始新一局会清除旧检查点', (entry) => {
+  it('中途连战后可从原来的篝火继续，只有主线祝福回到主线', () => {
+    const playing = startNewGame(2, false);
+    const checkpoint = lightCampfire(playing, 0);
+    playing.player.blessings = ['iron_shell'];
+    const rush = startBossRush(extractProgress(playing));
+    expect(rush.lastCheckpointId).toBeNull();
+    expect(rush.player.blessings).toEqual([]);
+    expect(rush.player.maxHp).toBe(10);
+    rush.blessingChoices = ['jett_frenzy'];
+    applyBlessingChoice(rush, 0, {});
+    expect(rush.player.blessings).toEqual(['jett_frenzy']);
+    const back = extractProgress(rush);
+    const continued = startSelectedTitleLevel(createTitleState(back.saveData, back));
+    expect(continued.player.blessings).toEqual(['iron_shell']);
+    expect(continued.player.maxHp).toBe(12);
+    expect(continued.player.x).toBe(checkpoint.tileX * TILE_SIZE);
+    expect(loadSaveData().campfireCheckpoint).toEqual(checkpoint);
+    expect(continueFromTitle().player.x).toBe(checkpoint.tileX * TILE_SIZE);
+  });
+
+  it.each(['title', 'homestead', 'restart'] as const)('从 %s 开始新一局会清除旧检查点', (entry) => {
     const playing = startNewGame(2, false);
     const checkpoint = lightCampfire(playing, 0);
     let fresh;
@@ -561,8 +582,6 @@ describe('篝火检查点跨局续玩', () => {
       const home = enterHomestead(extractProgress(playing));
       expect(loadSaveData().campfireCheckpoint).toEqual(checkpoint);
       fresh = startNewGame(2, false, extractProgress(home));
-    } else if (entry === 'boss rush') {
-      fresh = startBossRush(extractProgress(playing));
     } else {
       playing.mode = 'gameover';
       stepFrames(playing, 1, () => emptyInput({ restartPressed: true }));
@@ -636,6 +655,7 @@ describe('《蛋蛋闯关记》v5.0 终极完全版全面测试', () => {
     expect(state.dialogueQueue).toHaveLength(0);
 
     boss.state = boss.kind === 'boss_crab' ? 'staggered' : 'recover';
+    crackWard(state, boss, {}, true);
     damageEnemy(state, boss, 120, 1, null, {});
     if (state.blessingChoices.length) applyBlessingChoice(state, 0, {});
     const coinsAfterBoss = state.player.coins;
@@ -657,6 +677,7 @@ describe('《蛋蛋闯关记》v5.0 终极完全版全面测试', () => {
     stepFrames(replay, 2);
     expect(replayClue.collected).toBe(false);
     replayBoss.state = replayBoss.kind === 'boss_crab' ? 'staggered' : 'recover';
+    crackWard(replay, replayBoss, {}, true);
     damageEnemy(replay, replayBoss, 120, 1, null, {});
     if (replay.blessingChoices.length) applyBlessingChoice(replay, 0, {});
     const replayCoins = replay.player.coins;
@@ -1181,12 +1202,15 @@ describe('《蛋蛋闯关记》v5.0 终极完全版全面测试', () => {
     expect(s6.bossTriggered).toBe(true);
 
     const boss = s6.enemies.find((e) => e.kind === 'boss_slime')!;
+    crackWard(s6, boss, {}, true);
     damageEnemy(s6, boss, 40, 1, null, {});
     expect(boss.phase).toBe(2);
     s6.dialogueQueue = [];
+    crackWard(s6, boss, {}, true);
     damageEnemy(s6, boss, 40, 1, null, {});
     expect(boss.phase).toBe(3);
     s6.dialogueQueue = [];
+    crackWard(s6, boss, {}, true);
     damageEnemy(s6, boss, 50, 1, null, {});
     expect(boss.alive).toBe(false);
     expect(s6.xiaoJingRescueReady).toBe(true);
@@ -1228,8 +1252,11 @@ describe('《蛋蛋闯关记》v5.0 终极完全版全面测试', () => {
       expect(state.checkpoints.find((cp) => cp.id === state.lastCheckpointId)?.tileX).toBe(190);
       const boss = state.enemies.find((enemy) => enemy.kind === 'boss_slime')!;
       expect([boss.phase, boss.hp, boss.maxHp]).toEqual([1, 26, 26]);
+      expect(boss.ward).toBe(2);
+      crackWard(state, boss, {}, true);
       damageEnemy(state, boss, 99, 1, null, {});
       state.dialogueQueue = [];
+      crackWard(state, boss, {}, true);
       damageEnemy(state, boss, 99, 1, null, {});
       state.dialogueQueue = [];
       expect([boss.phase, boss.hp]).toEqual([3, 34]);
@@ -1530,9 +1557,12 @@ describe('《蛋蛋闯关记》v5.0 终极完全版全面测试', () => {
       applyBlessingChoice(rush, 0, {});
       const boss = rush.enemies.find((enemy) => enemy.kind === BOSS_RUSH_WAVES[wave].kind)!;
       boss.state = 'staggered';
+      crackWard(rush, boss, {}, true);
       damageEnemy(rush, boss, 120, 1, null, {});
       if (boss.kind === 'boss_slime') {
+        crackWard(rush, boss, {}, true);
         damageEnemy(rush, boss, 120, 1, null, {});
+        crackWard(rush, boss, {}, true);
         damageEnemy(rush, boss, 120, 1, null, {});
       }
       stepFrames(rush, 12);

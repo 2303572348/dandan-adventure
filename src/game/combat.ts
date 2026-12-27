@@ -1,5 +1,6 @@
 import { hasBlessing, openBlessingDraft } from './blessings';
 import { rectsOverlap } from './physics';
+import { attackingGuardian, catchWithScarf, crackWard, wardFloor, type HitSource } from './guardians';
 import {
   evaluateAchievements,
   getWeaponDisplayName,
@@ -121,6 +122,7 @@ export function triggerBondUltimate(
 
   player.bondEnergy = 0;
   player.ultimateKind = state.saveData.equippedUltimate;
+  player.guardTimer = 0;
   player.ultimateCutinTimer = 0.45;
   player.ultimateActiveTimer = 1.2;
   player.ultimateTickTimer = 0;
@@ -674,6 +676,13 @@ function handleBossPhaseTransition(
   boss: EnemyState,
   audio: GameAudioEvents
 ): void {
+  if (boss.phase < 3) {
+    boss.ward = 2;
+    // The outgoing attack and its summons must not hit during the next
+    // transformation, including on the very frame the last blow landed.
+    state.enemies = state.enemies.filter(enemy => enemy.encounterBossId !== boss.id);
+    state.player.invulnTimer = Math.max(state.player.invulnTimer, .65);
+  }
   if (boss.phase === 1) {
     boss.phase = 2;
     boss.maxHp = 28;
@@ -831,7 +840,9 @@ export function damageEnemy(
   }
 
   const guardedByClaws = enemy.kind === 'boss_crab' && enemy.state !== 'staggered' && knockDir !== enemy.facing;
-  if ((enemy.kind === 'boss_scarecrow' && enemy.state !== 'recover') || guardedByClaws) {
+  const floor = wardFloor(enemy);
+  const starBlock = floor > 0 && enemy.hp <= floor;
+  if ((enemy.kind === 'boss_scarecrow' && enemy.state !== 'recover') || guardedByClaws || starBlock) {
     if (enemy.hitFlashTimer <= 0) {
       enemy.hitFlashTimer = 0.16;
       audio.armorBlock = true;
@@ -839,7 +850,7 @@ export function damageEnemy(
         x: enemy.x + enemy.w / 2,
         y: enemy.y - 5,
         vy: -31,
-        text: guardedByClaws ? '钳盾挡住了' : '护甲',
+        text: starBlock ? '星盾' : guardedByClaws ? '钳盾挡住了' : '护甲',
         color: '#d8e8ef',
         size: 14,
         life: 0.45,
@@ -866,9 +877,10 @@ export function damageEnemy(
     (enemy.state !== 'recover' || enemy.golemAttack?.kind === 'boulder');
   const hotArmor = enemy.kind === 'boss_lava_lizard' && enemy.state !== 'staggered';
   const rawDamage = baseDamage + bonus;
-  const damage = crystalArmor || hotArmor
+  const adjusted = crystalArmor || hotArmor
     ? Math.max(1, Math.floor(rawDamage * (hotArmor && enemy.state === 'recover' ? 0.62 : 0.35)))
     : exposedCore ? Math.ceil(rawDamage * 1.75) : rawDamage;
+  const damage = floor > 0 ? Math.min(enemy.hp - floor, adjusted) : adjusted;
 
   // Charge Human-Cat Bond Energy!
   addBondEnergy(state, crystalArmor || hotArmor ? 2 : finalCrit ? 7 : 5);
@@ -1044,17 +1056,15 @@ export function damageEnemy(
       });
     }
 
-    // Defeating a Stage Boss releases boss arena lock & offers a 3-choose-1 Junimo Blessing!
+    // A returning wave or falling pumpkin must not kill the player on the
+    // winning tick, even in the arena before the next wave can spawn.
+    if (isStageBoss && state.level.stageBossKind === enemy.kind) {
+      state.projectiles = state.projectiles.filter(proj => !proj.fromEnemy);
+      state.player.guardTimer = 0;
+    }
     if (isStageBoss && !state.isBossRush) {
       if (state.level.stageBossKind === enemy.kind) {
         state.bossTriggered = false;
-        if (enemy.kind === 'boss_mushroom') {
-          state.projectiles = state.projectiles.filter((proj) => proj.kind !== 'spore_current');
-        } else if (enemy.kind === 'rock_golem') {
-          state.projectiles = state.projectiles.filter((proj) => proj.kind !== 'boulder' && proj.kind !== 'stalactite');
-        } else if (enemy.kind === 'boss_lava_lizard') {
-          state.projectiles = state.projectiles.filter((proj) => proj.kind !== 'magma_ball');
-        }
       }
       state.floatingTexts.push({
         x: enemy.x + enemy.w * 0.5,
@@ -1154,18 +1164,25 @@ export function damagePlayer(
   damage: number,
   sourceX: number,
   audio: GameAudioEvents,
-  attacker?: EnemyState | 'projectile',
+  attacker?: HitSource,
 ): boolean {
   const player = state.player;
+  if (attacker && catchWithScarf(state, attacker, audio)) {
+    addBondEnergy(state, 18);
+    return false;
+  }
   // Count an actual incoming hit in the opening five ticks of a dash.
   // Falling into lava, touching spikes or chaining invulnerability never pays.
   if (attacker && player.dodgeAvailable && player.dashTimer >= DASH_DURATION - 5 / 60 - 1e-6 &&
       player.invulnTimer <= 0 && player.ultimateActiveTimer <= 0 && state.mode === 'playing' && !state.isHomestead) {
     player.dodgeAvailable = false;
     player.counterTimer = COUNTER_WINDOW;
-    player.counterTargetId = attacker === 'projectile' ? null : attacker.id;
+    player.guardedCounter = false;
+    player.counterTargetId = 'state' in attacker ? attacker.id : attacker.sourceId ?? null;
     player.attackCooldown = 0;
     player.invulnTimer = .24;
+    const guardian = attackingGuardian(state, attacker);
+    if (guardian) crackWard(state, guardian, audio);
     addBondEnergy(state, 15);
     state.hitStopTimer = Math.max(state.hitStopTimer, .055);
     audio.perfectDodge = true;
@@ -1191,6 +1208,8 @@ export function damagePlayer(
   }
 
   player.hp = Math.max(0, player.hp - damage);
+  player.guardTimer = 0;
+  player.guardedCounter = false;
   player.counterTimer = 0;
   player.counterTargetId = null;
   player.comboCount = 0;
@@ -1454,6 +1473,7 @@ export function resolveCombat(state: GameState, audio: GameAudioEvents): void {
 
         const dir: 1 | -1 = proj.vx >= 0 ? 1 : -1;
         const isHammerWave = proj.kind === 'shockwave' && proj.color === '#ffb84d';
+        if (proj.deflected && isBossKind(enemy.kind)) crackWard(state, enemy, audio, true);
         if (enemy.kind === 'boss_crab' && proj.kind === 'sea_wave' && proj.deflected) {
           enemy.state = 'staggered';
           enemy.stateTimer = 1.65;
@@ -1511,6 +1531,7 @@ export function resolveCombat(state: GameState, audio: GameAudioEvents): void {
   }
 
   // 3. Enemies & Enemy projectiles vs Player
+  if (state.mode !== 'playing' || state.blessingChoices.length || state.dialogueQueue.length) return;
   const playerHurtbox: Rect = {
     x: player.x + 2,
     y: player.y + 2,
@@ -1548,7 +1569,9 @@ export function resolveCombat(state: GameState, audio: GameAudioEvents): void {
       h: Math.max(2, proj.radius * 2 - 2),
     };
     if (rectsOverlap(playerHurtbox, projRect)) {
-      if (damagePlayer(state, proj.damage, proj.x, audio, 'projectile')) {
+      const raised = player.guardTimer > 0;
+      if (damagePlayer(state, proj.damage, proj.x, audio, proj) ||
+          (raised && player.guardTimer === 0 && audio.scarfParry)) {
         proj.life = 0;
       }
     }

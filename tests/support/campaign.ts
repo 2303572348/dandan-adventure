@@ -1,4 +1,4 @@
-import { createTitleState, startSelectedTitleLevel, stepGame } from '../../src/game/gameEngine';
+import { createTitleState, extractProgress, startBossRush, startSelectedTitleLevel, stepGame } from '../../src/game/gameEngine';
 import { createDefaultSaveData } from '../../src/game/saveSystem';
 import { type BlessingId, type GameState, type InputSnapshot, TileType } from '../../src/game/types';
 
@@ -16,7 +16,7 @@ const priority: BlessingId[] = [
   'jett_frenzy', 'crit_master', 'giant_blade', 'iron_shell', 'bond_surge',
   'pogo_lightning', 'shield_dash', 'star_echo', 'vamp_strawhat', 'harvest_basket',
 ];
-const idle: InputSnapshot = {
+export const idle: InputSnapshot = {
   left: false, right: false, jumpPressed: false, jumpHeld: false, downHeld: false, downPressed: false,
   attackPressed: false, dashPressed: false, eatPressed: false, interactPressed: false, switchWeaponPressed: false,
   selectSlot: null, selectLevelIndex: null, journalPressed: false, ultimatePressed: false, homesteadPressed: false,
@@ -27,7 +27,7 @@ function controls(s: GameState, stuck: number): Partial<InputSnapshot> {
   const p = s.player;
   const x = (p.x + p.w / 2) / 16;
   const y = (p.y + p.h) / 16;
-  const level = s.levelIndex;
+  const level = s.isBossRush ? s.bossRushWave : s.levelIndex;
   if (s.dialogueQueue.length) return { skipDialogue: true };
   if (s.blessingChoices.length) {
     const id = priority.find(i => s.blessingChoices.includes(i));
@@ -106,6 +106,29 @@ function controls(s: GameState, stuck: number): Partial<InputSnapshot> {
     a.right = dx >= 0;
     a.left = dx < 0;
   }
+  if (s.isBossRush) {
+    // Time a scarf catch from the incoming attack. Do not use contact with
+    // an idle guardian as a substitute for answering its actual attack.
+    const approaching = s.projectiles.some(q => {
+      if (!q.fromEnemy || q.life <= 0) return false;
+      for (let t = 0; t < .15; t += 1 / 30) {
+        if (Math.abs(q.x - p.x - p.w/2 + (q.vx - p.vx) * t) < q.radius + 4 &&
+            Math.abs(q.y - p.y - p.h/2 + (q.vy - p.vy) * t) < q.radius + 8) return true;
+      }
+      return false;
+    });
+    const melee = (b.state === 'charge' && d <= reach + 24 && Math.abs(dy) < 35) ||
+      (b.state === 'jump' && b.vy > 0 && d < reach + 6 && Math.abs(dy) < 40);
+    if (p.guardCooldown <= 0 && p.invulnTimer <= 0 && p.ultimateActiveTimer <= 0 && (approaching || melee)) {
+      a.interactPressed = true;
+      a.dashPressed = a.ultimatePressed = a.jumpPressed = a.attackPressed = false;
+    }
+    if (p.guardTimer > 0 || (b.state === 'charge' && p.guardCooldown <= 0)) a.dashPressed = false;
+    if (p.onGround && y < 15.5 && dy > 30) {
+      a.downHeld = true;
+      a.jumpPressed = a.attackPressed = false;
+    }
+  }
   a.jumpHeld = a.jumpPressed || (!p.onGround && p.vy < 0);
   return a;
 }
@@ -119,15 +142,17 @@ type Change = { frame: number; down: string[]; up: string[]; tap: string[]; scen
 
 /** Record transitions of real keys, plus landmarks for checking the replay.
  * No position, inventory, door, enemy or other game data enters the recording. */
-export function campaign(seed: number) {
-  const state = startSelectedTitleLevel(createTitleState(createDefaultSaveData()));
+export function campaign(seed: number, rush = false) {
+  const title = createTitleState(createDefaultSaveData());
+  const state = rush ? startBossRush(extractProgress(title)) : startSelectedTitleLevel(title);
   const realRandom = Math.random;
   const tape: Change[] = [];
   const chapters: string[] = [];
   const phases = new Set<number>();
   const visited = new Set<string>();
   let held: string[] = [];
-  let stuck = 0, deaths = 0, frame = 0;
+  let stuck = 0, deaths = 0, frame = 0, parries = 0, counters = 0;
+  const stages = new Set<number>();
   try {
     for (; frame < 60 * 420; frame++) {
       Math.random = frameRandom(seed, frame);
@@ -157,28 +182,37 @@ export function campaign(seed: number) {
       const up = held.filter(k => !keys.includes(k) || (a.jumpPressed && k === 'KeyK'));
       const down = keys.filter(k => !held.includes(k) || up.includes(k));
       held = keys;
+      const prevWave = state.bossRushWave;
       const event = stepGame(state, a, 1 / 60);
+      if (event.scarfParry) parries++;
+      if (event.teamStrike) counters++;
+      if (rush) stages.add(state.bossRushWave);
       if (event.gameover && ++deaths > 4) break;
       if (event.stageClear) chapters.push(state.level.biome);
       const boss = state.enemies.find(e => e.alive && e.kind === 'boss_slime');
       if (boss && state.bossTriggered) phases.add(boss.phase);
       const milestone = state.isHomestead ? 'home' : state.mode === 'victory' ? 'victory'
+        : rush && event.scarfParry ? 'parry' : rush && event.teamStrike ? 'jett'
+        : rush && event.wardBreak ? 'break' : rush && a.interactPressed ? 'guard'
+        : rush && state.blessingChoices.length ? 'blessing'
+        : rush && state.projectiles.some(q => q.fromEnemy) ? 'danger'
         : event.bossIntro ? 'arrival' : state.blessingChoices.length ? 'blessing'
         : event.stageClear ? 'clear' : event.rescueXiaoJing ? 'reunion'
         : event.clueFound ? 'clue' : event.jettJump ? 'lift'
         : state.bossTriggered && state.bossIntroTimer === 0 ? `duel-${boss?.phase ?? 1}` : '';
-      const name = `${state.level.biome}-${milestone}`;
+      const name = `${rush ? `wave${prevWave+1}` : state.level.biome}-${milestone}`;
       const scene = milestone && !visited.has(name) ? name : undefined;
       if (scene) visited.add(scene);
       if (up.length || down.length || tap.length || scene) tape.push({ frame, up, down, tap, scene });
-      if (state.isHomestead) break;
+      if (state.isHomestead || (rush && state.mode === 'victory')) break;
       stuck = Math.abs(p.x - start) < .1 && p.onGround ? stuck + 1 : 0;
     }
   } finally {
     Math.random = realRandom;
   }
-  if (!state.isHomestead || !state.xiaoJingFreed) {
-    throw new Error(`Run ${seed} stopped at ${state.level.biome} / ${state.mode}, x=${state.player.x.toFixed(0)}, y=${state.player.y.toFixed(0)}, ${deaths} retries`);
+  if (rush ? state.mode !== 'victory' : !state.isHomestead || !state.xiaoJingFreed) {
+    const boss = state.enemies.find(e => e.kind === state.level.stageBossKind);
+    throw new Error(`Run ${seed} stopped at ${boss?.kind} ${boss?.hp}, ${state.level.biome} / ${state.mode}, x=${state.player.x.toFixed(0)}, y=${state.player.y.toFixed(0)}, ${deaths} retries`);
   }
-  return { tape, frame, chapters, phases: [...phases], deaths, save: state.saveData };
+  return { tape, frame, chapters, phases: [...phases], deaths, save: state.saveData, stages: [...stages], parries, counters };
 }

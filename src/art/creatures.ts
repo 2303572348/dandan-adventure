@@ -40,8 +40,11 @@ const families: Record<EnemyKind, Family> = {
 };
 
 export function preloadCreatures(s: GameState) {
-  if (s.level.stageBossKind) loadSheet(families[s.level.stageBossKind]);
-  if (!s.isHomestead && !s.isBossRush) {
+  if (s.level.stageBossKind) {
+    loadSheet(families[s.level.stageBossKind]);
+    loadSheet('parry');
+  }
+  if (!s.isHomestead && !s.isBossRush && !s.trial) {
     loadSheet('jellies');
     loadSheet('critters');
   }

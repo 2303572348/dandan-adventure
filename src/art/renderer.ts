@@ -3,6 +3,7 @@ import { drawActor, drawCompanion, drawHero, preloadActors } from './actors';
 import { drawCreature, preloadCreatures } from './creatures';
 import { drawTreasure } from './treasures';
 import { drawTrialHud, drawTrialWorld } from './trialArt';
+import { drawMissile, drawScarf, drawWard } from './parryArt';
 import { drawCounterHint, drawDuoWorld } from './duo';
 import { drawLandmark } from './landmarks';
 import { drawLedge, drawTerrain } from './terrain';
@@ -281,15 +282,15 @@ export class GameRenderer {
     if (inWorld) {
       drawVitals(ctx, this.atlas, state, touchMode);
       drawCounterHint(ctx, state, touchMode);
-      const obscured = !state.isBossRush && !state.isHomestead && CHIME_ROUTES[state.level.biome].bells.some(
+      const obscured = !state.bossTriggered && !state.isBossRush && !state.isHomestead && CHIME_ROUTES[state.level.biome].bells.some(
         b => !state.saveData.chimes.includes(b.id) && b.x - camX > 283 && b.x - camX < 416 &&
           b.y - camY >= -10 && b.y - camY < (this.compactMap ? 45 : 63));
       if (obscured) {
         ctx.save();
         ctx.translate(0, touchMode ? 195 : 565);
       }
-      if (this.compactMap || state.isHomestead || state.isBossRush) drawJourney(ctx, this.atlas, state);
-      else {
+      if (!state.bossTriggered && (this.compactMap || state.isHomestead || state.isBossRush)) drawJourney(ctx, this.atlas, state);
+      else if (!state.bossTriggered) {
         ctx.save();
         ctx.translate(-68, 0);
         this.drawMinimapHD(ctx, state, t);
@@ -1267,7 +1268,8 @@ export class GameRenderer {
 
     ctx.save();
     if (isInvulnBlink) ctx.globalAlpha = .65;
-    const painted = drawHero(ctx, this.atlas, state, camX, camY, landing && landingAge < .075, pipeScale);
+    const painted = (state.bossTriggered && drawScarf(ctx, p, p.x-camX, p.y-camY)) ||
+      drawHero(ctx, this.atlas, state, camX, camY, landing && landingAge < .075, pipeScale);
     ctx.restore();
     if (painted) return;
 
@@ -1350,6 +1352,7 @@ export class GameRenderer {
         continue;
       }
       this.drawSingleEnemy(ctx, e, sx, sy, false, t);
+      if (state.bossTriggered && e.ward) drawWard(ctx, e, sx, sy, this.reducedMotion ? 0 : t);
       if (!this.reducedMotion && !state.dialogueQueue.length && e.hitFlashTimer > .09) {
         ctx.save();
         ctx.globalAlpha = (e.hitFlashTimer - .09) * 7;
@@ -1495,6 +1498,7 @@ export class GameRenderer {
         drawPixelGlow(ctx, px, py, r + 8, tone, 0.40);
       }
 
+      if (drawMissile(ctx, proj, px, py, this.reducedMotion ? 0 : t)) continue;
       if (proj.kind === 'boomerang') {
         ctx.save();
         ctx.translate(px, py);
@@ -1727,7 +1731,8 @@ export class GameRenderer {
       }
     }
 
-    this.drawBossPromptHD(ctx, state, camX, camY, touchMode);
+
+    if (state.bossTriggered) return;
 
     // 0. Walkable Homestead Station Prompts & Xiao Jing Live Chatter Bubble!
     if (state.isHomestead && state.homesteadModal === null && state.dialogueQueue.length === 0) {
@@ -1897,118 +1902,6 @@ export class GameRenderer {
     }
   }
 
-  private drawBossPromptHD(
-    ctx: CanvasRenderingContext2D,
-    state: GameState,
-    camX: number,
-    camY: number,
-    touchMode: boolean,
-  ): void {
-    if (!state.bossTriggered || state.bossIntroTimer > 0) return;
-    const boss = state.enemies.find((enemy) =>
-      enemy.alive && enemy.kind === state.level.stageBossKind
-    );
-    if (!boss) return;
-
-    let text = '';
-    let background = '#ffddb8';
-    let ink = '#842e2b';
-    if (boss.kind === 'boss_scarecrow') {
-      if (boss.state === 'telegraph') {
-        text = boss.scarecrowAttack?.kind === 'toss' ? '南瓜雨 · 离开落点' : '镰刀冲锋 · 跳';
-      } else if (boss.state === 'recover') {
-        text = '破绽 · 反击';
-        background = '#fff1b6';
-        ink = '#754413';
-      }
-    } else if (boss.kind === 'boss_crab') {
-      background = '#def8ed';
-      ink = '#174e60';
-      if (boss.state === 'telegraph') {
-        text = boss.captainAttack?.kind === 'slam' ? '砸浪 · 离开落点' : '巨钳冲锋 · 跳';
-      } else if (boss.state === 'staggered') {
-        text = '钳盾散开 · 追击';
-      } else if (boss.state === 'wave_windup' || (boss.state === 'recover' &&
-        state.projectiles.some((wave) => wave.kind === 'sea_wave' && wave.fromEnemy))) {
-        text = touchMode ? '浪靠近时点连击' : '浪靠近时挥剑';
-      }
-    } else if (boss.kind === 'boss_mushroom' && boss.queenSweep) {
-      const floor = boss.queenSweep.lane === 'floor';
-      background = floor ? '#e0f9dc' : '#f4e5ff';
-      ink = floor ? '#28583e' : '#59337d';
-      if (boss.state === 'telegraph') {
-        text = floor ? '地面孢子 · 跳上菌伞' : '高处孢子 · 回地面';
-      } else if (boss.state === 'recover') {
-        text = '女王现身 · 追击';
-        background = '#fff0c9';
-        ink = '#79502c';
-      }
-    } else if (boss.kind === 'rock_golem') {
-      const attack = boss.golemAttack;
-      background = '#efe1e0';
-      ink = '#57374f';
-      if (boss.state === 'telegraph' && attack?.kind === 'boulder') {
-        text = '滚石 · 跳过去';
-      } else if ((boss.state === 'telegraph' || boss.state === 'jump') && attack?.kind === 'slam') {
-        text = attack.onSeam ? '晶缝要碎 · 快离开' : '重落 · 离开标记';
-      } else if (boss.state === 'staggered') {
-        text = '晶核暴露 · 反击';
-        background = '#dff8eb';
-        ink = '#235d52';
-      } else if (boss.state === 'recover') {
-        text = '短暂破绽 · 反击';
-        background = '#fdf0d1';
-        ink = '#7d5128';
-      }
-    } else if (boss.kind === 'boss_lava_lizard') {
-      background = '#f9dfc1';
-      ink = '#823e3b';
-      if (boss.state === 'telegraph' && boss.lavaAttack) {
-        text = boss.lavaAttack.kind === 'rush' ? '冲撞 · 跳过火线' : '火雨 · 离开落点';
-      } else if (boss.state === 'staggered') {
-        text = '背甲裂开 · 追击';
-        background = '#e1f6da';
-        ink = '#39624a';
-      } else if (boss.state === 'recover') {
-        text = touchMode ? '背甲打开 · 点下劈' : '背甲打开 · 空中 S+J';
-        background = '#fff0b9';
-        ink = '#7a4922';
-      }
-    } else if (boss.kind === 'boss_slime' && boss.finalAttack) {
-      const attack = boss.finalAttack;
-      background = boss.phase === 1 ? '#e8f0cc' : boss.phase === 2 ? '#eee0fa' : '#ffedbf';
-      ink = boss.phase === 1 ? '#46633d' : boss.phase === 2 ? '#5c4273' : '#784923';
-      if (boss.state === 'telegraph') {
-        if (attack.kind === 'charge') text = '冲撞 · 跳起来';
-        else if (attack.kind === 'stars') text = '星芒 · 从空隙躲开';
-        else text = attack.kind === 'dive' ? '俯冲 · 离开落点' : '重砸 · 离开落点';
-      } else if (boss.state === 'jump' && attack.kind === 'dive') {
-        text = '俯冲 · 离开落点';
-      } else if (boss.state === 'recover' && attack.kind === 'dive') {
-        text = '落地了 · 现在反击';
-      }
-    }
-    const pos = this.toScreen(boss.x + boss.w / 2, boss.y - 16, camX, camY);
-    const offscreen = pos.x < 0 || pos.x > HD_WIDTH;
-    if (offscreen) {
-      const hint = text || '守护者';
-      text = pos.x < 0 ? `◀ ${hint}` : `${hint} ▶`;
-    }
-    if (!text) return;
-    const x = Math.max(142, Math.min(HD_WIDTH - 142, pos.x));
-    const hero = this.toScreen(state.player.x + 7, state.player.y, camX, camY);
-    const overlaps = Math.abs(x - hero.x) < 161 && Math.abs(pos.y - 25 - hero.y) < 88;
-    const aboveHudEdge = pos.y < 168 || overlaps;
-    const targetX = aboveHudEdge ? 640 : x;
-    const top = aboveHudEdge ? state.isBossRush ? 127 : 96 : Math.min(571, pos.y - 44);
-    const danger = boss.state === 'telegraph' || boss.state === 'jump' || boss.state === 'wave_windup';
-    const edge = danger ? '#ff987c' : background;
-    plate(ctx, targetX - 129, top, 258, 39, edge, danger ? '#401b2cf2' : '#102439f0');
-    ctx.fillStyle = ink; ctx.fillRect(targetX - 117, top + 10, 4, 18);
-    ctx.fillStyle = edge; ctx.fillRect(targetX - 117, top + 9, 3, 18);
-    drawPixelText(ctx, text, targetX + 5, top + 8, '#fff4d8', 18, 'center', '', 218);
-  }
-
   private drawFloatingTextsHD(
     ctx: CanvasRenderingContext2D,
     state: GameState,
@@ -2065,7 +1958,7 @@ export class GameRenderer {
     const count = state.player.comboCount;
     if (count < 2) return;
     const hot = count >= 6;
-    const y = this.compactMap || state.isBossRush ? 101 : 186;
+    const y = this.compactMap || state.bossTriggered ? 101 : 186;
     const x = 1040;
     const edge = hot ? '#ffbf69' : '#b7e6e7';
     plate(ctx, x, y, 156, 46, edge);

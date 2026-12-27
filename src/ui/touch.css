@@ -286,6 +286,9 @@ body.mobile-portrait #rotate-hint {
   background: linear-gradient(#864c65,#43223c);
 }
 
+#btn-touch-interact.scarf { opacity:1; background:linear-gradient(#df6245,#8d2637); color:#ffed9e; }
+#btn-touch-interact.scarf.cooling { background:#253953e0; color:#bcc9d7; }
+
 #btn-touch-ult {
   position: absolute;
   right: 6px;

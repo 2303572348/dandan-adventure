@@ -116,6 +116,15 @@ async function run(width, height, touch) {
     await act('rush');
     await playing();
     await snap('rush');
+    await pause();
+    await act('title');
+    assert.deepEqual(JSON.parse(await readSave()).campfireCheckpoint, record.campfireCheckpoint);
+    await page.reload();
+    await page.locator('[data-action="start"]').waitFor();
+    assert.match(await page.locator('[data-action="start"]').textContent(), /篝火/);
+    await act('start');
+    await playing();
+    await snap('after-rush');
     console.log(`OK ${width}×${height}, ${touch ? 'touch' : 'keyboard'}, v${version}`);
   } catch (e) {
     await snap('failure').catch(() => {});

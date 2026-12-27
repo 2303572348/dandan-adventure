@@ -1,5 +1,6 @@
 import { damagePlayer, isBossKind } from './combat';
 import { updateLavaLizard } from './lavaLizard';
+import { crackWard } from './guardians';
 import { hasGroundAhead, isOneWayTile, isSolidTile, moveAndCollide } from './physics';
 import {
   EnemySpawn,
@@ -224,6 +225,7 @@ export function createEnemy(id: number, spawn: EnemySpawn): EnemyState {
     case 'boss_crab':
       return {
         ...common,
+        ward: 1,
         kind: 'boss_crab',
         x: baseX,
         y: baseBottomY - 28,
@@ -243,6 +245,7 @@ export function createEnemy(id: number, spawn: EnemySpawn): EnemyState {
     case 'boss_mushroom':
       return {
         ...common,
+        ward: 2,
         kind: 'boss_mushroom',
         x: baseX,
         y: spawn.tileY * TILE_SIZE,
@@ -281,6 +284,7 @@ export function createEnemy(id: number, spawn: EnemySpawn): EnemyState {
     case 'boss_slime':
       return {
         ...common,
+        ward: 2,
         kind: 'boss_slime',
         x: baseX,
         y: baseBottomY - 34,
@@ -526,6 +530,7 @@ export function updateEnemies(
             state.projectiles.push({
               id: state.nextEntityId++,
               kind: 'spore',
+              sourceId: enemy.id,
               x: enemy.x + enemy.w * 0.5 + dir * 7,
               y: enemy.y + 6,
               vx: dir * 86,
@@ -658,6 +663,7 @@ function updateRockGolem(
       state.projectiles.push({
         id: state.nextEntityId++,
         kind: 'boulder',
+        sourceId: boss.id,
         x: center + boss.facing * 22,
         y: boss.golemAttack.laneY,
         vx: boss.facing * speed,
@@ -698,12 +704,13 @@ function updateRockGolem(
   const { player } = state;
   const feet = player.y + player.h;
   if (Math.abs(player.x + player.w / 2 - landingX) <= 32 && feet >= landingY - 22 && player.y < landingY) {
-    damagePlayer(state, 3, landingX, audio, 'projectile');
+    damagePlayer(state, 3, landingX, audio, { sourceId: boss.id });
   }
   for (const target of attack.drops) {
     state.projectiles.push({
       id: state.nextEntityId++,
       kind: 'stalactite',
+      sourceId: boss.id,
       x: target.x,
       y: target.y - 82,
       vx: 0,
@@ -781,6 +788,7 @@ function updateScarecrow(
         state.projectiles.push({
           id: state.nextEntityId++,
           kind: 'enemy_pumpkin',
+          sourceId: boss.id,
           x: target.x,
           y: target.y - 56,
           vx: 0,
@@ -908,12 +916,14 @@ function updateCrabCaptain(
       });
     }
   } else if (boss.state === 'wave_windup' && boss.stateTimer <= 0) {
+    crackWard(state, boss, audio);
     boss.state = 'recover';
     boss.stateTimer = 1.2;
     for (const direction of [-1, 1] as const) {
       state.projectiles.push({
         id: state.nextEntityId++,
         kind: 'sea_wave',
+        sourceId: boss.id,
         x: boss.x + boss.w / 2 + direction * 24,
         y: boss.y + boss.h - 10,
         vx: direction * (enraged ? 162 : 135),
@@ -968,6 +978,7 @@ function updateMushroomQueen(
       audio.queenWindup = lane;
     }
   } else if (boss.state === 'telegraph' && boss.stateTimer <= 0 && boss.queenSweep) {
+    crackWard(state, boss, audio);
     const attack = boss.queenSweep;
     const speed = enraged ? 260 : 224;
     const life = (right - left) / speed + 0.22;
@@ -975,6 +986,7 @@ function updateMushroomQueen(
       state.projectiles.push({
         id: state.nextEntityId++,
         kind: 'spore_current',
+        sourceId: boss.id,
         x: attack.direction > 0 ? left : right,
         y: band.y,
         vx: attack.direction * speed,
@@ -1083,7 +1095,7 @@ function updateThreePhaseBoss(
     if (violet && boss.vy >= -22 && boss.stateTimer <= 0) {
       boss.stateTimer = Number.POSITIVE_INFINITY;
       for (const vx of [-88, 0, 88]) {
-        spawnSlimeProjectile(state, {
+        spawnSlimeProjectile(state, boss.id, {
           kind: 'spore',
           x: boss.x + boss.w / 2,
           y: boss.y + boss.h - 3,
@@ -1100,6 +1112,7 @@ function updateThreePhaseBoss(
 
   const move = moveAndCollide(boss, state.tiles, dt, true, left, right);
   if (boss.state === 'charge' && (boss.stateTimer <= 0 || move.hitWallLeft || move.hitWallRight)) {
+    crackWard(state, boss, audio);
     boss.state = 'recover';
     boss.stateTimer = 1.05;
     boss.vx = 0;
@@ -1139,11 +1152,12 @@ function updateCrownedSlime(
     }
   } else if (boss.state === 'telegraph' && attack?.kind === 'stars') {
     if (boss.stateTimer <= 0) {
+      crackWard(state, boss, audio);
       const cy = boss.y + boss.h / 2;
       const baseAngle = Math.atan2(attack.center.y - cy, attack.center.x - centerX);
       for (let index = -2; index <= 2; index++) {
         const angle = baseAngle + index * 0.2;
-        spawnSlimeProjectile(state, {
+        spawnSlimeProjectile(state, boss.id, {
           kind: 'boss_star',
           x: centerX,
           y: cy,
@@ -1205,6 +1219,7 @@ function getSlimeLanding(
 }
 
 function resolveSlimeImpact(state: GameState, boss: EnemyState, audio: GameAudioEvents): void {
+  crackWard(state, boss, audio);
   const { player } = state;
   const violet = boss.phase === 2;
   const crowned = boss.phase === 3;
@@ -1220,10 +1235,10 @@ function resolveSlimeImpact(state: GameState, boss: EnemyState, audio: GameAudio
 
   if (Math.abs(player.x + player.w / 2 - centerX) <= SLIME_IMPACT_RADIUS &&
       player.y + player.h > floorY - SLIME_IMPACT_RADIUS && player.y < floorY) {
-    damagePlayer(state, crowned ? 3 : 2, centerX, audio, 'projectile');
+    damagePlayer(state, crowned ? 3 : 2, centerX, audio, { sourceId: boss.id });
   }
   for (const direction of [-1, 1]) {
-    spawnSlimeProjectile(state, {
+    spawnSlimeProjectile(state, boss.id, {
       kind: 'slime_wave',
       x: centerX + direction * 28,
       y: floorY - 8,
@@ -1255,10 +1270,12 @@ function resolveSlimeImpact(state: GameState, boss: EnemyState, audio: GameAudio
 
 function spawnSlimeProjectile(
   state: GameState,
+  sourceId: number,
   shot: Pick<Projectile, 'kind' | 'x' | 'y' | 'vx' | 'vy' | 'radius' | 'damage' | 'life' | 'color'>
 ): void {
   state.projectiles.push({
     ...shot,
+    sourceId,
     id: state.nextEntityId++,
     maxLife: shot.life,
     fromEnemy: true,

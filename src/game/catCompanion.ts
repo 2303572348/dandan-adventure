@@ -193,6 +193,7 @@ export function tryTeamStrike(state: GameState): boolean {
   }
   if (!target) return false;
   p.counterTimer = 0;
+  p.guardedCounter = false;
   p.counterTargetId = null;
   startTeamMove(state, {
     kind: 'strike', time: JETT_STRIKE_TIME, origin: { x: cat.x, y: cat.y },

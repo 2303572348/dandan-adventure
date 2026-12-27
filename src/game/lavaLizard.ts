@@ -61,6 +61,7 @@ export function updateLavaLizard(
         state.projectiles.push({
           id: state.nextEntityId++,
           kind: 'magma_ball',
+          sourceId: boss.id,
           x: target.x,
           y: target.y - 84,
           vx: 0,

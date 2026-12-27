@@ -253,6 +253,10 @@ export interface PlayerState {
   dodgeAvailable: boolean;
   counterTimer: number;
   counterTargetId: number | null;
+  guardTimer: number;
+  guardCooldown: number;
+  bufferedGuard: boolean;
+  guardedCounter: boolean;
   dashAfterimages: WindAfterimage[];
   attackTimer: number;
   attackCooldown: number;
@@ -386,6 +390,8 @@ export interface EnemyState {
   patrolRadius: number;
   alive: boolean;
   phase: 1 | 2 | 3;
+  /** Each lit star protects a marked section of the health bar. */
+  ward?: number;
   scarecrowAttack?: { kind: 'charge' } | { kind: 'toss'; landings: Vec2[] };
   captainAttack?: { kind: 'charge' } | { kind: 'slam'; landingX: number; landingY?: number };
   queenSweep?: QueenSweep;
@@ -418,6 +424,7 @@ export type ProjectileKind =
 
 export interface Projectile {
   id: number;
+  sourceId?: number;
   kind: ProjectileKind;
   x: number;
   y: number;
@@ -785,6 +792,8 @@ export interface GameAudioEvents {
   windChime?: boolean;
   jettJump?: boolean;
   perfectDodge?: boolean;
+  scarfParry?: boolean;
+  wardBreak?: boolean;
   teamStrike?: boolean;
   jump?: boolean;
   dash?: boolean;
@@ -868,6 +877,7 @@ export interface GameState {
   mode: GameMode;
   isHomestead: boolean;
   isBossRush: boolean;
+  adventureBlessings: BlessingId[] | null;
   practice: { wave: number; returnProgress: PersistentProgress } | null;
   trial: TimeTrial | null;
   bossRushWave: number; // 0..5 (6 bosses!)

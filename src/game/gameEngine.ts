@@ -3,6 +3,7 @@ import { BOSS_RUSH_WAVES, buildBossRushLevel, spawnBossRushWave, updateBossRush 
 import { createCatState, triggerHugJett, updateCatCompanion, tryJettJump, tryTeamStrike } from './catCompanion';
 import {
   damagePlayer,
+  getActiveWeapon,
   isBossKind,
   resolveCombat,
   selectWeaponSlot,
@@ -44,6 +45,7 @@ import { dropThroughPlatform, isSolidTile, moveAndCollide, rectsOverlap } from '
 import { updateWindChimes } from './windChimes';
 import { buildTrialLevel } from './trialCourses';
 import { checkTrialGate, makeTrial, recordPosition, rescueRunner } from './timeTrial';
+import { raiseScarf } from './guardians';
 import {
   createDefaultSaveData,
   createPracticeSave,
@@ -113,7 +115,7 @@ export function extractProgress(state: GameState, flush = true): PersistentProgr
     activeSlot: state.player.activeSlot,
     hasTotem: state.player.hasTotem,
     pouch: [...state.player.pouch],
-    blessings: [...state.player.blessings],
+    blessings: [...(state.adventureBlessings ?? state.player.blessings)],
     coins: state.player.coins,
     score: state.player.score,
     defeatedCount: state.player.defeatedCount,
@@ -174,6 +176,10 @@ function createPlayerAtSpawn(
     dodgeAvailable: false,
     counterTimer: 0,
     counterTargetId: null,
+    guardTimer: 0,
+    guardCooldown: 0,
+    bufferedGuard: false,
+    guardedCounter: false,
     dashAfterimages: [],
     attackTimer: 0,
     attackCooldown: 0,
@@ -411,6 +417,7 @@ function buildStateFromLevel(
     mode,
     isHomestead,
     isBossRush: Boolean(opts?.isBossRush),
+    adventureBlessings: null,
     practice: null,
     trial: null,
     bossRushWave: 0,
@@ -557,13 +564,14 @@ export function startBossRush(
   audio: GameAudioEvents = {}
 ): GameState {
   const save = carry?.saveData ?? loadSaveData();
-  delete save.campfireCheckpoint;
+  // The arena has its own spawn. Leave the adventure's return point intact.
   const level = buildBossRushLevel();
-  const state = buildStateFromLevel(level, 'playing', save, carry, {
+  const state = buildStateFromLevel(level, 'playing', save, carry && { ...carry, blessings: [] }, {
     playIntroDialogue: false,
     isBossRush: true,
     applyShopSupplies: true,
   });
+  state.adventureBlessings = [...(carry?.blessings ?? [])];
   spawnBossRushWave(state, 0, audio);
   return state;
 }
@@ -630,6 +638,7 @@ export function respawnAtCheckpoint(state: GameState): void {
     attackTimer: 0, attackCooldown: 0, meleeComboWindow: 0, meleeComboStep: 1, isDownSlash: false,
     hugTimer: 0, eatTimer: 0, idleTime: 0, dashTimer: 0, dashCooldown: 0,
     canJettJump: true, liftTimer: 0, dodgeAvailable: false, counterTimer: 0, counterTargetId: null,
+    guardTimer: 0, guardCooldown: 0, bufferedGuard: false, guardedCounter: false,
     pipeWarpTimer: 0, pipeWarpPhase: 'none', pipeWarpTarget: null, pipeWarpOrigin: null,
   } satisfies Partial<PlayerState>);
   clearActionBuffers(player);
@@ -910,6 +919,7 @@ function handleInteractKey(state: GameState, audio: GameAudioEvents): void {
 
 function clearActionBuffers(player: PlayerState): void {
   player.jumpBufferTimer = 0;
+  player.bufferedGuard = false;
   player.bufferedDash = null;
   player.bufferedAttack = null;
 }
@@ -964,8 +974,16 @@ function updatePlayer(
   if (player.dashCooldown > 0) player.dashCooldown = Math.max(0, player.dashCooldown - dt);
   player.liftTimer = Math.max(0, player.liftTimer - dt);
   player.counterTimer = Math.max(0, player.counterTimer - dt);
-  if (player.counterTimer === 0) player.counterTargetId = null;
-  if (player.attackTimer > 0) player.attackTimer = Math.max(0, player.attackTimer - dt);
+  player.guardTimer = player.guardTimer <= dt + 1e-6 ? 0 : player.guardTimer - dt;
+  player.guardCooldown = player.guardCooldown <= dt + 1e-6 ? 0 : player.guardCooldown - dt;
+  if (player.counterTimer === 0) {
+    player.counterTargetId = null;
+    player.guardedCounter = false;
+  }
+  if (player.attackTimer > 0) {
+    player.attackTimer = Math.max(0, player.attackTimer - dt);
+    if (player.attackTimer === 0) player.isDownSlash = false;
+  }
   if (player.attackCooldown > 0) player.attackCooldown = Math.max(0, player.attackCooldown - dt);
   if (player.hugBondCooldown > 0) player.hugBondCooldown = Math.max(0, player.hugBondCooldown - dt);
   if (player.vampHealCooldown > 0) player.vampHealCooldown = Math.max(0, player.vampHealCooldown - dt);
@@ -1004,7 +1022,9 @@ function updatePlayer(
     return;
   }
 
-  if (input.downHeld && (input.jumpPressed || (input.downPressed && !input.attackPressed)) &&
+  const plunge = state.bossTriggered && input.attackPressed &&
+    (getActiveWeapon(player) === 'sword' || getActiveWeapon(player) === 'hammer');
+  if (input.downHeld && (input.jumpPressed || (input.downPressed && !input.attackPressed) || plunge) &&
       player.dashTimer <= 0 && dropThroughPlatform(player, state.tiles, state.movingPlatforms)) {
     player.coyoteTimer = 0;
     player.jumpBufferTimer = 0;
@@ -1017,7 +1037,11 @@ function updatePlayer(
     toggleWeaponSlot(state, audio);
   }
 
-  if (input.interactPressed) {
+  const bufferedGuard = player.bufferedGuard;
+  player.bufferedGuard = false;
+  if ((input.interactPressed || bufferedGuard) && state.bossTriggered) {
+    raiseScarf(state);
+  } else if (input.interactPressed) {
     handleInteractKey(state, audio);
     if (state.dialogueQueue.length > 0 || state.homesteadModal !== null) {
       return;
@@ -1034,6 +1058,7 @@ function updatePlayer(
     (player.onGround || player.canAirDash)
   ) {
     player.dashTimer = DASH_DURATION;
+    player.guardTimer = 0;
     player.dodgeAvailable = true;
     player.dashCooldown = dashCdBase;
     player.attackSwingId += 1;
@@ -1174,7 +1199,7 @@ function updatePlayer(
     }
   }
 
-  if (player.bufferedAttack && !isWhirlwind && !state.isHomestead) {
+  if (player.bufferedAttack && !isWhirlwind && !state.isHomestead && player.guardTimer <= 0) {
     if (triggerPlayerAttack(player, state, player.bufferedAttack.downHeld, audio)) {
       player.bufferedAttack = null;
       if (player.counterTimer > 0) tryTeamStrike(state);
@@ -1774,6 +1799,7 @@ export function stepGame(
   // Keep input responsive without advancing cooldowns or aging the queue during hit-stop.
   bufferActions(state.player, input, state.hitStopTimer > 0 ? 0 : dt);
   if (state.hitStopTimer > 0) {
+    if (state.bossTriggered && input.interactPressed) state.player.bufferedGuard = true;
     state.hitStopTimer = Math.max(0, state.hitStopTimer - dt);
     updateEffects(state, dt * 0.35);
     return audio;
@@ -1784,7 +1810,7 @@ export function stepGame(
   }
 
   updateMovingPlatforms(state, dt);
-  updateUpdrafts(state, dt);
+  updateUpdrafts(state, dt, input.downHeld || (state.player.isDownSlash && state.player.attackTimer > 0));
   updatePlayer(state, input, dt, audio);
   if (state.mode !== 'playing') {
     updateEffects(state, dt);
@@ -1843,6 +1869,10 @@ export function stepGame(
   updateBreakables(state, audio);
   updateCatCompanion(state, dt, audio);
   updateEnemies(state, dt, audio);
+  if (audio.gameover) {
+    updateEffects(state, dt);
+    return audio;
+  }
   updateProjectiles(state, dt, audio);
   resolveCombat(state, audio);
   if (audio.gameover) {

@@ -304,7 +304,7 @@ export const BOSS_PHASE2_DIALOGUE: DialogueLine[] = [
   {
     speaker: 'jett',
     name: '小狸花 Jett',
-    text: '喵呜！切远程武器拉扯，或者用 Shift 冲刺 + 三段连击教它做史莱姆！',
+    text: '喵！看那两颗蓝星。它每次出招都会碎一颗。用围巾挡住攻击，两颗就一起碎啦！',
   },
 ];
 
@@ -317,7 +317,7 @@ export const BOSS_PHASE3_DIALOGUE: DialogueLine[] = [
   {
     speaker: 'dandan',
     name: '小蛋蛋',
-    text: '最后形态了！快吃场地刷新的蓝菇移速和金菇攻速，Jett 我们全力一击救小井！',
+    text: 'Jett，等它俯冲就躲开。我用围巾挡住星星，你去接小井！',
   },
 ];
 

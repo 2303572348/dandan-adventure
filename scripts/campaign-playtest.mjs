@@ -2,6 +2,7 @@
 // gameplay overrides or preloaded adventure saves. Time and random drops are
 // repeatable. Every key reaches the browser through its normal input system.
 import assert from 'node:assert/strict';
+import { useReplayClock } from './replay-clock.mjs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { createServer } from 'vite';
 import { chromium } from 'playwright-core';
@@ -24,25 +25,7 @@ const readSave = () => page.evaluate(() => JSON.parse(localStorage.getItem('dand
 const shot = name => page.screenshot({ path: `${out}/${name}.png`, animations: 'disabled', timeout: 12000 });
 let at = -1;
 try {
-  await page.addInitScript(runSeed => {
-    let id = 0, frame = -1;
-    let callbacks = new Map();
-    window.requestAnimationFrame = callback => { callbacks.set(++id, callback); return id; };
-    window.cancelAnimationFrame = token => callbacks.delete(token);
-    window.advanceForQA = end => {
-      while (frame < end) {
-        frame++;
-        // Reset visual randomness too. Particle counts or screen shake in a
-        // preceding frame cannot feed back into the next gameplay roll.
-        let n = Math.imul(runSeed + 1, 1103515245) ^ Math.imul(frame, 2654435761);
-        Math.random = () => (n = (Math.imul(n, 1664525) + 1013904223) >>> 0) / 4294967296;
-        const batch = callbacks;
-        callbacks = new Map();
-        for (const callback of batch.values()) callback(1000 + frame * (1000 / 60));
-      }
-      return frame;
-    };
-  }, seed);
+  await useReplayClock(page, seed);
   await page.goto(url, { waitUntil: 'networkidle' });
   assert.equal(await readSave(), null);
   const shown = await page.evaluate(() => document.querySelector('.version')?.textContent);

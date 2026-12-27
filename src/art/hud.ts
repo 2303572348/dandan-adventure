@@ -2,7 +2,9 @@ import { getActiveWeapon, isBossKind } from '../game/combat';
 import { hasBlessing } from '../game/blessings';
 import { getWeaponDisplayName } from '../game/saveSystem';
 import { chimeCount } from '../game/windChimes';
-import { DASH_COOLDOWN, TILE_SIZE, type GameState } from '../game/types';
+import { GUARD_COOLDOWN, wardFloor } from '../game/guardians';
+import { guardianCue } from '../game/guardianCue';
+import { DASH_COOLDOWN, TILE_SIZE, WORLD_VIEW_W, type GameState } from '../game/types';
 import { drawPixelText } from './pixelRenderer';
 import { drawActor } from './actors';
 import { drawHeart, drawTreasure } from './treasures';
@@ -110,9 +112,35 @@ export function drawVitals(ctx: Ctx, atlas: SpriteAtlas, state: GameState, touch
     drawPixelText(ctx, name, 477, 30, ivory, 17, 'left', '', 251);
     drawPixelText(ctx, `${Math.ceil(boss.hp)} / ${boss.maxHp}`, 820, 31, '#ffd492', 15, 'right', '');
     gauge(ctx, 477, 60, 344, 10, boss.hp / boss.maxHp, '#ff675c');
+    if (boss.ward) {
+      const w = Math.round(344 * wardFloor(boss) / boss.maxHp);
+      ctx.fillStyle = '#3999c3'; ctx.fillRect(477,60,w,10);
+      ctx.fillStyle = '#96efff'; ctx.fillRect(477,60,w,2);
+      for (let i = 0; i < boss.ward; i++) {
+        const sx = Math.round(477 + w * (i + .5) / boss.ward);
+        ctx.fillStyle = '#f8ffe6';
+        ctx.fillRect(sx-1,58,3,14); ctx.fillRect(sx-6,64,13,2); ctx.fillRect(sx-3,62,7,6);
+      }
+    }
+    const ready = p.guardCooldown <= 0;
+    const x = 332, y = state.practice ? 22 : 68;
+    plate(ctx, x, y, 102, 38, p.guardTimer > 0 ? '#ffe58c' : '#ffedbd80');
+    drawPixelText(ctx, touch ? '格挡' : '格挡 F', x+51, y+4, p.guardTimer > 0 ? gold : ready ? mint : '#b8c2d1', 16, 'center', '');
+    gauge(ctx, x+12, y+28, 78, 4, 1 - p.guardCooldown / GUARD_COOLDOWN, mint);
     if (state.isBossRush) {
       plate(ctx, 534, 91, 230, 34);
       drawPixelText(ctx, `${state.practice ? '练习' : `连战 ${state.bossRushWave + 1}/6`}　${state.bossRushTimer.toFixed(1)} 秒`, 649, 97, gold, 15, 'center', '');
+    }
+    if (p.counterTimer <= 0) {
+      const cue = guardianCue(state, boss, touch);
+      const color = { danger: '#ffab87', open: '#ffe18c', guard: '#8beaff', calm: '#89e8d9' }[cue.tone];
+      const pos = boss.x + boss.w/2 - state.cameraX;
+      const label = pos < 0 ? `◀ ${cue.name}` : pos > WORLD_VIEW_W ? `${cue.name} ▶` : cue.name;
+      plate(ctx, 882, 22, 314, 68, color, cue.tone === 'danger' ? '#3f1b2df2' : '#0c2236f0');
+      ctx.fillStyle = color;
+      ctx.fillRect(896, 34, 4, 43);
+      drawPixelText(ctx, label, 913, 29, color, 18, 'left', '', 261);
+      drawPixelText(ctx, cue.hint, 913, 54, ivory, 18, 'left', '', 261);
     }
   } else if (state.stageBannerTimer > 0 && !state.isHomestead && state.mode === 'playing') {
     ctx.save(); ctx.globalAlpha = Math.min(1,state.stageBannerTimer * 1.8);

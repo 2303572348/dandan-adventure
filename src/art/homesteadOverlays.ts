@@ -162,6 +162,8 @@ export function drawBossIntroLetterboxHD(
   drawPixelText(ctx, name || place, 585, 308, '#fff4d8', 53, 'left', '#020e20', 600);
   ctx.fillStyle = accent + '77'; ctx.fillRect(590, 388, 488, 1);
   drawPixelText(ctx, state.bossIntroSubtitle, 589, 414, '#fff4d8', 23, 'left', '', 596);
+  const guard = boss.ward ? '星盾会随出招消退。被击中前格挡，可一次破盾。' : '被击中前格挡，再攻击，让 Jett 一起反击。';
+  drawPixelText(ctx, guard, 589, 455, accent, 18, 'left', '', 595);
   drawPixelText(ctx, '跳跃、冲刺或攻击可立即迎战', 640, 680, '#f0e9d2', 16, 'center', '');
   ctx.restore();
 }

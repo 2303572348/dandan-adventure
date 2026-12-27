@@ -81,8 +81,10 @@ export function drawDuoWorld(ctx: Ctx, s: GameState, cx: number, cy: number, red
 export function drawCounterHint(ctx: Ctx, s: GameState, touch: boolean) {
   if (s.player.counterTimer <= 0) return;
   const left = s.player.counterTimer / COUNTER_WINDOW;
-  plate(ctx, 492, 153, 296, 52, '#ffe799', '#173043f2');
-  drawPixelText(ctx, touch ? '完美闪避　按连击反击' : '完美闪避　J 协同反击', 640, 162, '#ffdf7c', 20, 'center', '');
+  const x = s.bossTriggered ? 882 : 483, y = s.bossTriggered ? 22 : 153;
+  plate(ctx, x, y, 314, 68, '#ffe799', '#173043f2');
+  const action = s.player.guardedCounter ? '围巾格挡' : '完美闪避';
+  drawPixelText(ctx, `${action}　${touch ? '按连击反击' : 'J 协同反击'}`, x+157, y+14, '#ffdf7c', 20, 'center', '');
   ctx.fillStyle = '#93ffec';
-  ctx.fillRect(506, 196, Math.ceil(268 * left), 3);
+  ctx.fillRect(x+18, y+50, Math.ceil(278 * left), 4);
 }

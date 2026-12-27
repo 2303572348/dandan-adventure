@@ -1,7 +1,7 @@
 import type { Facing } from '../game/types';
 
 export type SheetName = 'dandan' | 'moves' | 'jett' | 'xiaojing' | 'sentinels' | 'titans' |
-  'monarch' | 'jellies' | 'critters' | 'treasures';
+  'monarch' | 'jellies' | 'critters' | 'treasures' | 'parry';
 export type Cut = readonly [left: number, top: number, w: number, h: number, ...metadata: number[]];
 
 const sheets = new Map<SheetName, HTMLImageElement>();

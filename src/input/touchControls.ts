@@ -10,6 +10,8 @@ export class TouchControlsController {
   private rightBtn: HTMLElement | null;
   private pogoBtn: HTMLElement | null;
   private rotateHint: HTMLElement | null;
+  private guardButton: HTMLElement | null;
+  private guardMode = false;
   private enabled = false;
   private destroyed = false;
   private userOverride: boolean | null = null;
@@ -32,6 +34,7 @@ export class TouchControlsController {
     this.rightBtn = document.getElementById('btn-touch-right');
     this.pogoBtn = document.getElementById('btn-touch-pogo');
     this.rotateHint = document.getElementById('rotate-hint');
+    this.guardButton = document.getElementById('btn-touch-interact');
 
     this.detectInitialMode();
     this.bindControls();
@@ -287,6 +290,12 @@ export class TouchControlsController {
   public syncWithState(state: GameState): void {
     if (this.destroyed) return;
     document.body.classList.toggle('on-trial', !!state.trial);
+    if (this.guardButton && this.guardMode !== state.bossTriggered) {
+      this.guardMode = state.bossTriggered;
+      this.guardButton.innerHTML = this.guardMode ? '◇<span class="sub">格挡</span>' : '♥<span class="sub">互动</span>';
+      this.guardButton.classList.toggle('scarf', this.guardMode);
+    }
+    this.guardButton?.classList.toggle('cooling', this.guardMode && state.player.guardCooldown > 0 && state.player.guardTimer <= 0);
     const showGamepad =
       this.enabled &&
       state.mode === 'playing' &&
